@@ -153,3 +153,55 @@ Workspace stopped on the same UDP assertion. esp-soc passed 702 including all th
 ## Continuation
 
 Start Round 2 from the four-run script and compare the PNG hashes before changing anything. First isolate the GPIO42 LEDC clock discrepancy using timer source and divider readback. Test persistent virtual flash across format and restart. Then consider a board-specific codec register model, SD image integration and browser board selection. Check the RTC marker path through ordinary guest setup. Keep the CPU, Wi-Fi, media and physical power work separate. The Windows UDP assertion remains a baseline issue for independent triage.
+
+## Round 2A — Windows tooling and package verification
+
+These instructions supersede the Round 1 harness paths, dependencies and redirection examples above. Baseline eb313232, loader bb22c9d0, harness and tests 916308f6. No firmware, hardware or emulator changes. Reused the Round 1 release executable (SHA-256 17104BA330AA07C6162581420859DB457B774D4174460876BAA2D16BA6AFA8D1), ROM and unchanged ZIP identified above.
+
+### Supported input
+
+Run from the repository root. The standalone loader uses Python 3 standard library only. Supply a trusted ZIP containing firmware.json, kind firmware, schemaVersion 1, with a hardware entry for ESP32-S3-Touch-LCD-3.49, ESP32-S3 and flashBytes 16777216. Exactly one full fresh-v1 plan selects bootloader, table, selector, app0 and assets. Six distinct components including app1 each specify role, filename, byte offset, size and lowercase sha256. All are checked, including the unused app1. No signature authentication or verification of executable semantics. Keep images and logs local.
+
+The board format fixes bootloader at zero below the table and a 3072-byte table at 0x8000. tableSha256 must agree. Each ordered layout record (name, type, subtype, offset, size, flags) must match its binary entry, followed by the MD5 record and erased padding. Partitions begin at or above 0x9000, sector aligned, ordered, disjoint and in flash. Apps begin on 64 KiB boundaries. Required unflagged partitions are otadata (1/0, selector), app0 (0/16), app1 (0/17) and assets (1/64). Their entries determine component starts and capacities. Other partitions and app1 remain erased. Use the first command below for a different compatible package. The separate regression harness defaults to tools/wavy-rc1.json, pinning package ID, version, ZIP and flash hashes. A different -Fixture must supply those four fields and meet the same boot, display and swipe contract.
+
+~~~powershell
+$python = (Get-Command python.exe).Source  # or supply a full Python executable path
+$zip = '../phosphor/CHRISTMASMAGIC/Christmas-GM-RC1.zip'
+New-Item -ItemType Directory -Force target/wavy | Out-Null
+& $python tools/wavy-flash.py $zip target/wavy/standalone.bin
+if ($LASTEXITCODE) { throw 'Package validation failed' }
+# Harness and Python tests also need Pillow (tested with Python 3.14 and Pillow 13).
+& $python -c "import PIL"
+if ($LASTEXITCODE) { throw 'Install Pillow in the selected Python environment' }
+foreach ($shell in 'powershell.exe','pwsh.exe') {
+    & $shell -NoProfile -ExecutionPolicy Bypass -File tools/wavy-boot.ps1 -Package $zip -Python $python
+    if ($LASTEXITCODE) { throw "$shell verification failed" }
+}
+# Intentional negative test. Python rejects the simulator switch --board with code 2.
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/wavy-boot.ps1 -Package $zip -Python $python -Simulator $python
+if ($LASTEXITCODE -eq 0) { throw 'Missed native failure' }
+$env:TEMP = $env:TMP = "$PWD\target\wavy"
+& $python tools/test-wavy.py -v
+if ($LASTEXITCODE) { throw 'Tool tests failed' }
+$env:CARGO_TARGET_DIR="$PWD/target/wavy/native"
+$env:CARGO_PROFILE_RELEASE_LTO='false'
+$env:ESP32SIM_ROM_DIR="$PWD/target/wavy/roms"
+cargo test --release -p esp-soc -p esp32s3 -p esp32sim --lib -- touch349 axs15231b --include-ignored --skip external_
+~~~
+
+### Findings and results
+
+The prior early.log was empty alongside an existing PNG. Native stderr redirection through PowerShell could terminate the script before checking the exit code. Start-Process now redirects each stream to a separate file and waits for exit. Each invocation prints absolute paths under a newly created target/wavy/<GUID> directory. Guest output is in NAME.log and emulator diagnostics in NAME.stderr.log. Empty stderr is normal for successful Python steps. Keep the two streams separate when diagnosing failures. Old directories are retained and can consume disk space.
+
+The S3 console drain in esp32s3/src/soc.rs exposes USB and UART0 separately. Repeating the following probe with the Round 1 image showed one ROM banner and one LittleFS corrupted-pair message on each port. USB also carried the application diagnostics. The combined console explained the duplicate messages. The harness selects USB explicitly, preserving repeated messages within that stream. Other CLI uses retain their existing defaults.
+
+~~~powershell
+foreach ($port in 'usb','uart0') {
+    ./target/release/esp32sim.exe --board waveshare-touch-lcd-3.49 --boot rom --rom web/wasm/fw/esp32s3_rev0_rom.elf --flash-image target/wavy/standalone.bin --console $port --max-seconds 3
+    if ($LASTEXITCODE) { throw "$port probe failed" }
+}
+~~~
+
+Windows PowerShell 5.1 and PowerShell 7.7.0 each passed all four runs. Each reproduced the 16 MiB image hash above, a single ROM banner per boot, firmware board v2 te=18 (Rev1.1 detected by guest), the pinned version, and pstotal=8388608 on the longer runs. Startup had 480 transfers of 11008 bytes. Pillow verified and decoded all eight 640×172 PNGs. Both sets matched the corresponding Round 1 hashes. Visual inspection of the 7.7 control and swipe showed TIME UNSET – SETTINGS and Nightride FM respectively, with zero and nine contact reports. Both negative simulator runs reported native code 2 and preserved the diagnostic. The 5.1 wrapper exited 1.
+
+Eight Python tests passed including a synthetic non-bootable package with changed identity, bytes and relocated partitions, malformed inputs, missing, truncated and wrong-size captures. Initial sandbox temporary-file access failed, resolved by setting both TEMP and TMP as above. Six filtered release tests passed (three AXS, two S3 board, one CLI). No full CI rerun. Initial erased LittleFS, unavailable SD and codec messages remain visible. No persistence, LEDC or other Round 2B work.
