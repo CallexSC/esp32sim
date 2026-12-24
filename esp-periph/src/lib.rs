@@ -69,6 +69,8 @@ pub const APB_HZ: u64 = 80_000_000;
 pub const XTAL_HZ: u64 = 40_000_000;
 pub const SYSTIMER_HZ: u64 = 16_000_000;
 pub const RTC_SLOW_HZ: u64 = 150_000;
+// ESP-IDF v5.5.5 esp32s3 soc/clk_tree_defs.h: SOC_CLK_RC_FAST_FREQ_APPROX.
+pub(crate) const RC_FAST_HZ: u64 = 17_500_000;
 #[doc(hidden)] pub use mmio::{__divider, __ClockDomain, __ClockTree, __Dividers};
 
 mod clocked_queue;

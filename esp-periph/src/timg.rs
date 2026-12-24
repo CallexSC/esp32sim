@@ -7,6 +7,7 @@ use emu_core::ClockDomain;
 // ------------------------------------------------------------------ Timer group (T0/T1 + WDT + RTC calibration)
 pub struct TimerGroup {
     ram: RegRam,
+    cal_8md256: bool,
     pub t: [Timer; 2],
     pub int_raw: u32, pub int_ena: u32,
     /// The crystal the RTC calibration counts in (RTCCALICFG1): 40 MHz except on the C5 (48 MHz).
@@ -169,7 +170,7 @@ impl TimerGroup {
     /// than 1.6 ms round to zero ticks and never fire.
     pub fn new() -> Self {
         let t = Timer { config: 0x6000_2000, ..Timer::default() };
-        TimerGroup { ram: RegRam::new(), t: [t; 2], int_raw: 0, int_ena: 0, xtal_hz: XTAL_HZ }
+        TimerGroup { ram: RegRam::new(), cal_8md256: false, t: [t; 2], int_raw: 0, int_ena: 0, xtal_hz: XTAL_HZ }
     }
     /// The S3's and C3's group, whose TnCONFIG.USE_XTAL selects XTAL_CLK. esp-hal 1.2.3 sets it on `TimerGroup::new`
     /// (`TimgFunctionClockConfig` defaults to `XtalClk`, src/soc/esp32s3/clocks.rs `configure_function_clock_impl`); IDF's
@@ -179,6 +180,7 @@ impl TimerGroup {
         for t in &mut g.t { t.use_xtal_bit = true; t.refresh_source(); }
         g
     }
+    pub fn new_s3() -> Self { Self { cal_8md256: true, ..Self::with_use_xtal() } }
     /// A group whose timers count `clock` (the C6's: PCR selects it, XTAL_CLK at reset).
     pub fn with_clock(clock: ClockRatio) -> Self {
         let mut g = Self::new();
@@ -201,7 +203,16 @@ impl TimerGroup {
         }
         match off {
             0x68 => (self.ram.read(off) & !(1 << 15)) | (1 << 15),                       // RTCCALICFG: always RDY
-            0x6c => { let n = (self.ram.read(0x68) >> 16) & 0x7fff; ((n as u64 * self.xtal_hz / RTC_SLOW_HZ) as u32) << 7 }   // RTCCALICFG1 value
+            0x6c => {
+                // IDF v5.5.5 esp32s3 soc/timer_group_reg.h and soc/rtc.h: CLK_SEL[14:13]
+                // 1 (RTC_CAL_8MD256) counts XTAL cycles over MAX periods of RC_FAST / 256.
+                let cfg = self.ram.read(0x68);
+                let ticks = u64::from((cfg >> 16) & 0x7fff) * self.xtal_hz;
+                let count = if self.cal_8md256 && (cfg >> 13) & 3 == 1 {
+                    ticks * 256 / crate::RC_FAST_HZ
+                } else { ticks / RTC_SLOW_HZ };
+                (count as u32) << 7
+            }
             0x70 => self.int_ena, 0x74 => self.int_raw, 0x78 => self.int_raw & self.int_ena,
             0xf8 => 0x2006191,
             _ => self.ram.read(off),

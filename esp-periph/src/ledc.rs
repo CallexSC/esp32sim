@@ -112,7 +112,7 @@ impl Ledc<$classic> {
     fn source_hz(&self) -> u64 {
         if !self.clock_enabled { return 0; }
         if matches!(self.layout, LedcLayout::C6 | LedcLayout::P4) { return self.external_clock_hz; }
-        match self.regs.read(0xd0) & 3 { 1 => APB_HZ, 2 => 17_500_000, 3 => 40_000_000, _ => 0 }
+        match self.regs.read(0xd0) & 3 { 1 => APB_HZ, 2 => crate::RC_FAST_HZ, 3 => 40_000_000, _ => 0 }
     }
     fn timer_settings(&self, n: usize) -> Option<(u64, u64)> {
         let conf = self.timer_params[n];
