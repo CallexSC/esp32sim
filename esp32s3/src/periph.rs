@@ -632,6 +632,16 @@ mod tests {
     use super::*;
     use esp_periph::ClockRatio;
 
+    #[test]
+    fn ledc_rc_fast_calibration_counts_divided_source() {
+        let mut p = Peripherals::new([0; 6]);
+        // IDF v5.5.5 esp32s3 soc/timer_group_reg.h, soc/rtc.h: RTC_CAL_8MD256 = 1.
+        for (sel, cycles, expected) in [(0, 100, 26_666), (1, 100, 58_514), (1, 7, 4096), (0, 3, 800)] {
+            p.write32(0x6001_f068, cycles << 16 | sel << 13);
+            assert_eq!(p.read32(0x6001_f06c) >> 7, expected, "source {sel}, {cycles} cycles");
+        }
+    }
+
     /// esp-hal 1.2.3 sets TnCONFIG.USE_XTAL (bit 9) on T0 and T1 of both groups: each timer then counts XTAL_CLK.
     #[test]
     fn use_xtal_selects_each_timers_clock() {

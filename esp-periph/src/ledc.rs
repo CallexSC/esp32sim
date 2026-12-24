@@ -339,6 +339,32 @@ ledc_impl!(true);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn s3_timer_three_channel_one_source_and_first_wrap() {
+        let mut gpio = Gpio::new();
+        gpio.enable = 1 << 42;
+        gpio.func_out_sel[42] = 74;
+        // IDF v5.5.5 esp32s3 soc/ledc_reg.h, gpio_sig_map.h and hal/ledc_ll.h.
+        // Source, resolution, Q10.8 divider, high counts, APB ticks per period, Hz, normalized duty.
+        for (src, bits, div, high, ticks, hz, duty) in [
+            (2, 8, 350, 54, 1600, 50_000., 13824),
+            (1, 10, 512, 256, 2048, 39_062.5, 16384),
+            (3, 8, 384, 128, 768, 40_000_000. / 384., 32768),
+        ] {
+            let mut ledc = Ledc::new(LedcLayout::S3);
+            ledc.write(0xd0, src);
+            ledc.write(0xb8, bits | div << 4 | 1 << 25);
+            ledc.write(0x1c, high << 4);
+            ledc.write(0x20, 1 << 31);
+            ledc.write(0x14, 3 | 4 | 1 << 4);
+            ledc.tick(ticks - 1);
+            assert_eq!(ledc.output(&gpio, 42), Some((hz, 0)));
+            ledc.tick(1);
+            assert_eq!(ledc.output(&gpio, 42), Some((hz, duty)));
+        }
+    }
+
     #[test]
     fn static_duty_latches_at_wrap_and_preserves_fractional_divider() {
         for (layout, signal) in [(LedcLayout::S3, 73), (LedcLayout::C3, 45), (LedcLayout::C6, 0)] {
