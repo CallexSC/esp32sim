@@ -336,3 +336,61 @@ $python="$HOME/AppData/Local/Python/pythoncore-3.14-64/python.exe"
 $run=$lines[0] -replace '^Artifacts ',''
 ./tools/wavy-persistence.ps1 -Flash "$run/flash.bin"
 ~~~
+
+### Round 2C — independent acceptance and review (2026-12-24)
+
+Accepted with deferred review findings at c7ed310f2e23a9e69f8ba4f3a9a48c91ce447c42. Branch waveshare-349 was clean and 14 commits ahead of origin at independent checkout verification. Round 2C comprises 2495e0d7, 01b9ae34, 0d6be6cd and c7ed310f (10 files, 264 insertions, 4 deletions). No firmware changes, hardware access or remote pushes reported. No Round 2D implementation started.
+
+Independent Windows PowerShell 5.1.26100.9711 reproduction confirmed all 89 focused tests (69 library, 12 PWM, 8 flash_file), both release build commands and both executable/Wasm hashes above. All four fresh RC1 screenshot hashes matched their established scenario baselines. Wasm coverage remains compilation-only; full workspace CI and Clippy were not rerun. The build commands reused existing build artifacts.
+
+Independent fresh acceptance evidence: `target/wavy/01c4f764-362c-44eb-ad20-7d02aebc5a70`. Independent successful persistence evidence: `target/wavy/r2c/0e3e8904-2879-465a-91a1-e869bbedc82a`.
+
+| Scenario | Independent result |
+|---|---|
+| set | PASS: valid=0, then RTC synchronized at guest 11933 ms |
+| resume | PASS: valid=1 |
+| again | PASS: valid=1, no LittleFS mount error |
+| flashOnly | PASS: valid=0 |
+| rtcOnly | PASS: valid=0 |
+
+Legacy LittleFS -84 appeared on set, resume and both negative controls, as expected. The independent hash output included FE82D51ED81BA05A5040191906DA1EFB92DB8AC4188F0110E455C2A1FE40A209 once and 20306E8A54DA62F9A5EEC2392A70ED87D2312DAA813F8C95E905FF07657B263A twice, matching the original setup and retained flash evidence. Paths were truncated in the console table, so individual file attribution and partition-level measurements were not independently repeated. Restored clock-format and RTC-source screenshots were not independently visually inspected in this review.
+
+### Windows PowerShell 5.1 reproduction workaround (verified)
+
+The Round 2C script explicitly requires PowerShell 7. On the independent host, pwsh was unavailable through PATH. The script resets ErrorActionPreference to Stop, so changing the caller preference alone does not help. Native stderr redirection via `*>` raised NativeCommandError on the informational ROM-loaded message and interrupted the persistence harness and manual reproduction. This is a tooling failure, not evidence of an emulator regression. The same class of issue was addressed in Round 2A using Start-Process and separate streams.
+
+The following in-memory workaround completed all five scenarios without changing tracked files or rebuilding. Run from the repository root with `$run` pointing to the fresh acceptance directory from wavy-boot.ps1. Do not reuse incomplete persistence directories.
+
+~~~powershell
+$script = Get-Content .\tools\wavy-persistence.ps1 -Raw
+$old = '& ./target/release/esp32sim.exe @common --max-seconds $seconds --tft-png "$dir/$name.png" @extra *> $log'
+$new = @'
+$previousPreference = $ErrorActionPreference
+try {
+    $ErrorActionPreference = 'Continue'
+    & ./target/release/esp32sim.exe @common --max-seconds $seconds --tft-png "$dir/$name.png" @extra *> $log
+    $simExitCode = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $previousPreference
+}
+if ($simExitCode -ne 0) { throw "$name failed, see $log" }
+'@
+if (-not $script.Contains($old)) { throw 'Expected invocation not found' }
+$script = $script.Replace($old, $new)
+& ([scriptblock]::Create($script)) -Flash "$run/flash.bin"
+~~~
+
+### Round 2C review backlog (deferred)
+
+- **R2C-F01 — Low, confirmed:** Windows PowerShell 5.1 reproduction compatibility. Apply the established Round 2A native process handling pattern to tools/wavy-persistence.ps1 and documented manual/probe commands. Preserve exit-code checks, guest diagnostics and artifact validation. Verify on both PowerShell versions. The temporary workaround above is not a permanent source fix.
+- **R2C-F02 — Medium, potential file-safety defect:** Review RTC persistence path collision protection in cli/src/lib.rs. Existing checks cover flash_file and flash_out; review flash_image and other input/output paths. Canonical path comparisons alone may miss hard-link identity. Check existing-file identity where practical, reject unsafe aliases before mutation and add regression tests, including malformed inputs and preservation of original files. No actual corruption reproduced; prioritize this finding before wider distribution.
+- **R2C-F03 — Low, coverage gap:** Add firmware-independent native RTC integration tests for creation, restoration, malformed snapshot rejection without mutation, argument/path conflicts, RTC-only persistence and graceful termination. Existing device and CLI unit tests plus RC1 harness are useful but do not replace generic executable lifecycle coverage.
+- **R2C-F04 — Low, acceptance automation:** Strengthen tools/wavy-persistence.ps1 to assert expected artifact existence, flash hash relationships, unchanged regions outside NVS/ffat, retained settings, RTC progression and migration completion. Verify the restored format and RTC source where deterministic evidence permits. Keep checks tied to the selected fixture, not emulator runtime hardcoding.
+
+The three deferred Round 2B findings remain open: R2B-F01 (explicit TIMG1 calibration regression), R2B-F02 (scenario-specific baseline hash comparisons), R2B-F03 (explicit harness exit-status check). Address the seven findings together in a later corrective round, prioritizing file safety. Existing Round 2A backlog remains intact.
+
+### Disposition and continuation
+
+No blocking failure observed within demonstrated acceptance coverage. Independent source-review findings are not claims of reproduced edge-case failures. Keep the 42-byte snapshot format, guest-controlled validation and generic board integration intact unless a demonstrated correction requires change. Retain the documented limitations: virtual time pauses between launches; no host wall-clock catch-up, snapshot checksum, combined flash/RTC transaction, concurrent writer coordination or in-flight I2C retention; persistence is native-only. Consider optional wall-clock catch-up for interactive use while retaining deterministic virtual-time mode for tests. Browser integration, SD storage, codec/audio, battery and motion work remain separate backlog items.
+
+Last reported five-hour allowance was 8% (25% user-reported start, 17 percentage points consumed, 2% mandatory reserve). Independent reproduction used local commands without further Codex implementation. Stop at this checkpoint pending the next explicitly authorized round.
