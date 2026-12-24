@@ -267,3 +267,72 @@ foreach ($name in 'early','startup','plain','swipe') {
 ### Round 2A backlog only
 
 Move remaining firmware-specific verification expectations into regression fixtures. Tighten deterministic touch-count assertions. Pin Python tooling dependencies. Introduce optional evidence retention and cleanup. Avoid repeated package reads.
+
+### Round 2B review backlog (deferred)
+
+- R2B-F01 — Add explicit TIMG1 calibration regression coverage alongside TIMG0.
+- R2B-F02 — Replace unrestricted DEVNOTES screenshot hash searches with explicit scenario-to-baseline comparisons.
+- R2B-F03 — Explicitly check the acceptance harness exit status before subsequent register probes in the reproduction procedure.
+
+## Round 2C — persistent flash, LittleFS, NVS and RTC
+
+Clean waveshare-349 at 5f3edad7. Round One Assessment R1-F03 and R1-F04 called for a real format, write, restart and remount, then manual clock setup and retention through the guest's own checks. Same package, ROM and fresh image as Round 1. No browser integration, firmware changes, hardware or network provisioning.
+
+### What survives a restart
+
+EX236 already supplies atomic native flash persistence. Seed an absent --flash-file once from --flash-image. Reuse just the file on later boots. A pre-change 14 s touch run with the Round 2B executable and --flash-out produced setup.bin. A 10 s restart on a copy (cold.bin) displayed 12 HOUR but logged valid=0 despite the NVS witness. The virtual PCF85063 survives an SoC reset, but a new process constructs a fresh chip. Flash does not hold its register bank. Seeding an epoch alone also leaves out the guest's RAM marker and weekday convention.
+
+2495e0d7 adds a PCF85063 snapshot and board access on the two existing S3 boards with that part. 01b9ae34 adds native --rtc-file. An absent file starts at power-on. At exit the existing atomic writer saves 42 bytes (ASCII PCF85063, little-endian u64 clock Hz and cycles to next tick, then 18 register bytes). Zero remaining cycles denotes STOP. A running clock advances with virtual cycles only. Restore checks size, type, rate, masks, divider and calendar before mutation. The file holds committed device state, excluding in-flight I2C traffic. Keep flash and RTC paths distinct and dedicated to one writer. Each replacement is atomic independently. Preserve matched copies of both files between runs. There is no two-file transaction, checksum, wall-time catch-up or browser file storage.
+
+At Phosphor 7134d85, gadget/Settings.cpp rescueOldSettings tries a read-only legacy volume at 0x610000 while fsmove/done is absent. This explains the -84 on erased legacy media. mountSettings checks the actual ffat range (0xF10000, 0xE0000 bytes) for all FF before formatting. begin returns before setting done when no settings exist to load. After a successful save, loading that file on the second boot allows the marker commit. The old Round 1 attribution of -84 to the current volume was incorrect. No flash model fix or suppression of diagnostics was needed.
+
+The touch fixture opens Settings from the bottom edge, selects Date & Time, toggles the clock format, opens Set Time, increments minutes, reviews and applies. hw/RtcCalendar.h requires the marker 0x5A and a weekday shifted by three. core/net.cpp also requires rlcd/rtcV2 = 0x55544332. No marker, witness or calendar is injected by the emulator.
+
+### Final implementation and evidence
+
+Final executable sources at 01b9ae34, restart fixture at 0d6be6cd. The documentation-only checkpoint immediately following 0d6be6cd closes Round 2C. Use `git log -1 --format=%H --grep="^Record Round 2C retention"` for its ID. No changes to the Round 2A harness or goldens.
+
+- 69 library tests passed (21 peripheral, 27 SoC, 13 classic, 4 S3, 4 CLI), 12 PWM and 8 flash_file integrations passed. This includes the prior 55. The 16 PCF85063 tests also passed separately. Malformed input, epoch conflict, flash alias and unsupported board each exited 2. Malformed input remained unchanged.
+- Standard native release 2m16s, SHA-256 18FDD747F98D3A4E9F8F3A249FB7908A6A1BD7F7376D94834D69ED4686B9BA93. Wasm release with jit-tests 1m23s, SHA-256 C2545097A0CA8D4E557030CD67AF610DFF7F23C56A8C9C5A047F262B670868CD. Compile coverage only for Wasm. No workspace CI or Clippy.
+- Unchanged RC1 harness passed. v2.0.3-126-g7134d85, v2 te=18, 8,388,608 bytes PSRAM on longer runs. All four GPIO42 observations 50,000.000 Hz at 21.09% high (54/256 = 21.09375% per Round 2B, active low), GPIO8 without supported PWM. All four 640×172 PNG files byte-identical to Round 2B. Startup 480 transfers, plain/swipe 0/9 reports. Swipe instructions 119764542 + 251096310.
+- Local target/wavy/r2c contains rtc, lib, pwm, flash, build, wasm, harness, persistence and measured logs, measure.py and acceptance/ copies. Original harness directory target/wavy/b3428d3f-6c5f-47a4-bc2e-0c1ad5414f00. Restart directory target/wavy/r2c/d4da8832-ae10-48b0-a33b-aa74b217a661. Generated files stay local.
+
+| Process | Guest observation | Saved RTC UTC on 2026-01-01 | Non-FF NVS bytes |
+|---|---|---|---:|
+| set, 14 s | valid=0, RTC synchronized at guest 11933 ms | 12:01:02 | 2355 |
+| resume, 10 s | valid=1, 12 HOUR visible, done key appears | 12:01:12 | 2379 |
+| again, 10 s | valid=1, RTC source visible, no LittleFS errors | 12:01:22 | 2379 |
+| flashOnly, 5 s | valid=0 without battery state | fresh chip | — |
+| rtcOnly, 5 s | valid=0 without saved NVS | copy of set.rtc at start | — |
+
+The first two boots reported the legacy -84. Current ffat held 3436 non-FF bytes including littlefs, settings.txt and h24=0. Its SHA-256 stayed 3f8bab6027f5c5e90496a4137198275c8116dabca4abef203cbe15ba09b39193. NVS contained rtcV2 with little-endian 32 43 54 55. All bytes outside NVS and ffat matched fresh flash. set.bin matched the pre-change setup.bin exactly (fe82d51ed81ba05a5040191906da1efb92db8ac4188f0110e455c2a1fe40a209). resume.bin and final flash.bin were identical (20306e8a54da62f9a5eec2392a70ed87d2312daa813f8c95e905ff07657b263a).
+
+### PowerShell 7 reproduction
+
+Use the existing local ROMs and Python with Pillow. The restart fixture checks guest logs. Inspect resume.png and again.png for format and source. Compare set.bin, resume.bin and flash.bin across the ranges above and inspect register bytes 3..10 starting at file offset 27 in set.rtc, resume.rtc and battery.rtc. For the flash-only baseline use the Round 2B executable, common arguments from tools/wavy-persistence.ps1, --flash-image on the fresh file, --flash-out setup.bin, --script tools/wavy-set-time.txt and --max-seconds 14. Boot a copy via --flash-file for 10 seconds with the first six script lines.
+
+~~~powershell
+Set-Location "$HOME/repos/esp32sim"
+$ErrorActionPreference = 'Stop'
+$env:ESP32SIM_ROM_DIR="$PWD/target/wavy/roms"
+$env:CARGO_TARGET_DIR="$PWD/target/wavy/native"
+$env:CARGO_PROFILE_RELEASE_LTO='false'
+New-Item -ItemType Directory -Force target/tmp | Out-Null
+$env:TEMP=$env:TMP="$PWD/target/tmp"
+cargo test --release --no-fail-fast -p esp-periph -p esp32s3 -p esp32 -p esp32sim -p esp-soc --lib -- ledc pwm timg use_xtal touch349 axs15231b pcf85063 rtc_file rtc_epoch flash:: --include-ignored --skip external_
+if ($LASTEXITCODE) { throw 'Library tests failed' }
+cargo test --release --no-fail-fast -p esp32s3 -p esp32c3 -p esp32c6 --test pwm -- --include-ignored --skip external_
+if ($LASTEXITCODE) { throw 'PWM tests failed' }
+cargo test --release -p esp32sim --test flash_file -- --include-ignored --skip external_
+if ($LASTEXITCODE) { throw 'Flash tests failed' }
+$env:CARGO_TARGET_DIR=$null
+$env:CARGO_PROFILE_RELEASE_LTO=$null
+cargo build --release --bin esp32sim
+if ($LASTEXITCODE) { throw 'Native build failed' }
+cargo build --release --target wasm32-unknown-unknown -p esp32sim-wasm --features jit-tests
+if ($LASTEXITCODE) { throw 'Wasm build failed' }
+$python="$HOME/AppData/Local/Python/pythoncore-3.14-64/python.exe"
+./tools/wavy-boot.ps1 -Package ../phosphor/CHRISTMASMAGIC/Christmas-GM-RC1.zip -Python $python | Tee-Object -Variable lines
+$run=$lines[0] -replace '^Artifacts ',''
+./tools/wavy-persistence.ps1 -Flash "$run/flash.bin"
+~~~

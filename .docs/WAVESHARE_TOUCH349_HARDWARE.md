@@ -30,6 +30,10 @@ CASET and RASET bounds are inclusive. RC1 repeats CASET 0..171 and omits RASET i
 
 35 enables a synthetic 60 Hz square wave on GPIO21. 34 and reset disable it. Only vertical mode is modeled. At 240 MHz a half-cycle lasts 2,000,000 cycles. detectRevision polls for 150 ms and accepts 6..80 transitions. No revision flag is injected.
 
+## RTC retention
+
+The board retains its PCF85063 across SoC resets. Native runs can share a separate `--rtc-file PATH` for the register bank and divider phase, alongside `--flash-file IMAGE` for guest storage. A missing clock file starts with OS set. Virtual time pauses between processes. Use either an RTC file or a one-run `--rtc-epoch` seed. Neither option creates guest NVS records. See [Round 2C](DEVNOTES.md#round-2c--persistent-flash-littlefs-nvs-and-rtc) for the restart procedure and limits.
+
 ## Backlight clock
 
 RC1 calibrates RC_FAST via TIMG0 selector 1 (RC_FAST divided by 256). The S3 model counts 58,514 crystal cycles per 100 divided cycles using a fixed 17.5 MHz oscillator and 40 MHz crystal. Timer 3's Q10.8 divider of 350/256 gives 50 kHz at 8 bits. GPIO42 high duty of 54/256 means 202/256 active low. See [Round 2B](DEVNOTES.md#round-2b--gpio42-frequency) for registers, IDF references and limits.
