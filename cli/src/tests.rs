@@ -632,6 +632,13 @@ fn analog_scripts_reach_classic_adc_and_touch_registers() {
 }
 
 #[test]
+fn touch349_memory_and_rtc() {
+    let args = ["esp32sim", "--board", "waveshare-touch-lcd-3.49", "--rtc-epoch", "1700000000"].map(String::from);
+    let m = setup_s3(&parse(&args, "esp32s3"));
+    assert_eq!((m.bus.flash.len(), m.bus.psram.len()), (16 << 20, 8 << 20));
+}
+
+#[test]
 fn rtc_epoch_is_parsed_and_the_amoled175_takes_it() {
     let args = |seconds: &str| -> Vec<String> { ["esp32sim", "--board", "waveshare-amoled175", "--rtc-epoch", seconds].map(String::from).to_vec() };
     // 2000-01-01T00:00:00Z and 2099-12-31T23:59:59Z, the ends of the calendar.

@@ -24,7 +24,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!();
     eprintln!("  --rom F               the chip's mask ROM ELF; default: $ESP32SIM_ROM_DIR, then ~/.espressif/tools/esp-rom-elfs/*/");
     eprintln!("                        (Espressif's, not in the tarball: tools/fetch-rom-elfs.sh DIR downloads all of them)");
-    eprintln!("  --board NAME          board model (S3: atech14, waveshare-lcd4b, waveshare-amoled18-v2, waveshare-amoled175, waveshare-cam, stopwatch, cardputer-adv, none;");
+    eprintln!("  --board NAME          board model (S3: atech14, waveshare-lcd4b, waveshare-touch-lcd-3.49, waveshare-amoled18-v2, waveshare-amoled175, waveshare-cam, stopwatch, cardputer-adv, none;");
     eprintln!("                        C5: waveshare-c5-mini, none; C6: waveshare-c6-lcd147, xiao-esp32c6, none; P4: waveshare-p4-lcd35, none; S31: mosaico, none;");
     eprintln!("                        classic: ttgo-tdisplay, cyd, ulanzi-tc001, ai-thinker-cam, waveshare-ros-driver, wroom32, esp32dev, none;");
     eprintln!("                        waveshare-ros-driver,sim=HOST:PORT links a physics simulation and implies --realtime;");
@@ -48,7 +48,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --console usb|uart0|both|none   which consoles to print (uart0 shows the ROM and bootloader)");
     eprintln!("  --imu-motion N        scripted sensor motion: 0 at rest, 1 the 30 s tilt/flip/shake script");
     eprintln!("                        (amoled18-v2, amoled175, mosaico; on --board custom it drives lsm6ds3 and mpu6500/mpu6886/mpu9250 and drifts aht20)");
-    eprintln!("  --rtc-epoch S         start the board's RTC set to S (Unix seconds, UTC, 2000-2099), as a board that kept its battery (amoled175)");
+    eprintln!("  --rtc-epoch S         start the board's RTC set to S (Unix seconds, UTC, 2000-2099), as a board that kept its battery (amoled175, waveshare-touch-lcd-3.49)");
     eprintln!("  --wifi ssid=…,psk=…   a virtual access point with DHCP, DNS, NTP and NAT to the host network");
     eprintln!("  --wifi-sta ssid=…,psk=…   a virtual station that joins the guest's own access point (not the P4;");
     eprintln!("                        with --wifi too the guest is both, AP+STA)");
@@ -649,7 +649,7 @@ fn setup_s3(o: &Opts) -> esp32s3::Machine {
         if !o.devices.is_empty() { usage_error("--device requires --board custom"); }
         m.bus.board = match socket_board::Endpoint::parse(&o.board) {
             Some(endpoint) => socket_board::<esp32s3::S3>(endpoint),
-            None => esp32s3::board::make_board(&o.board).unwrap_or_else(|| { eprintln!("unknown board '{}' (atech14, waveshare-cam, waveshare-lcd4b, waveshare-amoled18-v2, waveshare-amoled175, stopwatch, cardputer-adv, none, custom, socket:PATH, tcp:HOST:PORT)", o.board); std::process::exit(2) }),
+            None => esp32s3::board::make_board(&o.board).unwrap_or_else(|| { eprintln!("unknown board '{}' (atech14, waveshare-cam, waveshare-lcd4b, waveshare-touch-lcd-3.49, waveshare-amoled18-v2, waveshare-amoled175, stopwatch, cardputer-adv, none, custom, socket:PATH, tcp:HOST:PORT)", o.board); std::process::exit(2) }),
         };
     }
     if o.measured_te {
@@ -668,9 +668,9 @@ fn setup_s3(o: &Opts) -> esp32s3::Machine {
     set_rtc_epoch(m.bus.board.as_mut(), o);
     m.bus.periph.lcd_cam.frame_cycles = (esp32s3::periph::CPU_HZ as f64 / o.cam_fps) as u64;
     let stopwatch = m.bus.board.name() == "stopwatch";
-    let flash_mb = o.flash_mb.unwrap_or(if stopwatch { 16 } else { 8 });
+    let flash_mb = o.flash_mb.unwrap_or(if stopwatch || m.bus.board.name() == "waveshare-touch-lcd-3.49" { 16 } else { 8 });
     let psram_mb = o.psram_mb.unwrap_or(match m.bus.board.name() {
-        "stopwatch" => 8,
+        "stopwatch" | "waveshare-touch-lcd-3.49" => 8,
         "cardputer-adv" => 0,
         _ => 2,
     });

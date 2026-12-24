@@ -206,13 +206,15 @@ pub use esp_soc::devices::imu_motion::ImuMotion;
 /// The script produces one sample every 4 ms (250 Hz, the rate fluidbox configures; other ODR
 /// settings are not modeled): timestamp and data come from the same sample, and STATUS0 reports
 /// new data until a read of the sensor outputs consumes that sample.
-pub struct Qmi8658 { regs: [u8; 256], ptr: u8, first: bool, consumed: Option<u32>, motion: std::sync::Arc<ImuMotion>, reset_and_ctrl9: bool }
+pub struct Qmi8658 { regs: [u8; 256], ptr: u8, first: bool, consumed: Option<u32>, motion: std::sync::Arc<ImuMotion>, reset_and_ctrl9: bool, stationary: bool }
 impl Qmi8658 {
     pub fn new(motion: std::sync::Arc<ImuMotion>) -> Self {
         let mut regs = [0; 256];
         regs[0x00] = 0x05;
-        Qmi8658 { regs, ptr: 0, first: true, consumed: None, motion, reset_and_ctrl9: false }
+        Qmi8658 { regs, ptr: 0, first: true, consumed: None, motion, reset_and_ctrl9: false, stationary: false }
     }
+    /// Opt in to a stationary face-up fixture instead of the default zero registers.
+    pub fn stationary(mut self) -> Self { self.stationary = true; self }
     /// Model the soft reset and the CTRL9 command handshake as well. RESET (0x60) = 0xB0 restores
     /// the registers and RST_RESULT (0x4D) reads 0x80 at once. With CTRL8 (0x09) bit 7 set, which
     /// selects STATUSINT for the handshake, every CTRL9 (0x0A) command sets STATUSINT (0x2D) bit 7
@@ -245,7 +247,7 @@ impl Qmi8658 {
     /// Latch one sample into STATUS0 and the timestamp/temperature/accel/gyro registers.
     fn latch(&mut self, cycle: u64) {
         let stamp = (cycle / (crate::periph::CPU_HZ / 250)) as u32;
-        let (accel, gyro) = motion_script(f64::from(stamp) / 250.0);
+        let (accel, gyro) = if self.stationary { ([0., 0., 1.], [0.; 3]) } else { motion_script(f64::from(stamp) / 250.0) };
         // Scales follow the configured ranges: CTRL2[6:4] accel 2..16 g, CTRL3[6:4] gyro 16..2048 dps.
         let accel_lsb = f64::from(16384u32 >> ((self.regs[0x03] >> 4) & 3));
         let gyro_lsb = f64::from(2048u32 >> ((self.regs[0x04] >> 4) & 7));
@@ -267,7 +269,7 @@ impl Qmi8658 {
 impl I2cDevice for Qmi8658 {
     fn start(&mut self, read: bool) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
-        if !read { self.first = true; } else if self.motion.mode.load(Relaxed) != 0 { self.latch(self.motion.cycle.load(Relaxed)); }
+        if !read { self.first = true; } else if self.stationary || self.motion.mode.load(Relaxed) != 0 { self.latch(self.motion.cycle.load(Relaxed)); }
         true
     }
     fn write(&mut self, b: u8) -> bool { if self.first { self.ptr = b; self.first = false; } else { self.write_register(b); self.ptr = self.ptr.wrapping_add(1); } true }
