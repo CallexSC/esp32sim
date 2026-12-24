@@ -117,6 +117,9 @@ impl DcsPanel {
         }
     }
 
+    /// RAMWRC on controllers that resume a RAMWR at the current address.
+    pub(super) fn resume_write(&mut self) { self.cmd = 0x2c; self.dc = true; }
+
     fn pixel_index(&self) -> Option<usize> {
         // address counters in the controller's frame; MADCTL MV swaps which counter is "column",
         // MX / MY mirror
