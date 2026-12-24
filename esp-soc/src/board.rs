@@ -136,6 +136,8 @@ pub trait BoardModel {
     /// was set earlier and kept its battery. Returns false if the board has no clock model, or the
     /// time is outside what the clock can hold.
     fn set_rtc_epoch(&mut self, _seconds: u64) -> bool { false }
+    /// Battery-backed clock, if present, for state transfer between runs.
+    fn pcf85063(&self) -> Option<crate::devices::pcf85063::Pcf85063Shared> { None }
     /// Raw display memory for a debug PNG: (pixels, columns, rows).
     fn gram(&self) -> Option<(Vec<u16>, usize, usize)> { None }
     /// LED ring / strip: colours and a change counter.

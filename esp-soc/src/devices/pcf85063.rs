@@ -76,6 +76,38 @@ impl Pcf85063State {
 
     fn now(&self) -> u64 { self.clock.cycle.load(Relaxed) }
     fn stopped(&self) -> bool { self.regs[0] & 0x20 != 0 }
+    /// Battery-backed state between runs. Keep the independent weekday, RAM and OS,
+    /// and rebase the divider on restore. No virtual cycles pass while off line.
+    pub fn snapshot(&self) -> [u8; 42] {
+        let now = self.now();
+        let left = if self.stopped() { 0 } else if now < self.next_tick { self.next_tick - now }
+                   else { self.hz - (now - self.next_tick) % self.hz };
+        let mut data = [0; 42];
+        data[..8].copy_from_slice(b"PCF85063");
+        data[8..16].copy_from_slice(&self.hz.to_le_bytes());
+        data[16..24].copy_from_slice(&left.to_le_bytes());
+        data[24..].copy_from_slice(&self.registers(now));
+        data
+    }
+    /// Accept only a complete image from a clock running at this frequency.
+    pub fn restore(&mut self, data: &[u8]) -> Result<(), &'static str> {
+        if data.len() != 42 || &data[..8] != b"PCF85063" || data[8..16] != self.hz.to_le_bytes() {
+            return Err("wrong PCF85063 image size, type or clock rate");
+        }
+        let left = u64::from_le_bytes(data[16..24].try_into().unwrap());
+        let r = &data[24..];
+        if left > self.hz || (left == 0) != (r[0] & 0x20 != 0) || r[8] > 6 ||
+           r.iter().zip(BITS).any(|(&v, mask)| v & !mask != 0) {
+            return Err("invalid PCF85063 registers or divider");
+        }
+        let (seconds, day) = calendar::time_of(r[4..11].try_into().unwrap(), r[0] & 2 != 0).ok_or("invalid PCF85063 calendar")?;
+        self.regs.copy_from_slice(r);
+        self.regs[4] &= 0x80;
+        self.regs[5..11].fill(0);
+        self.set(seconds, day.into());
+        self.next_tick = self.now().saturating_add(left);
+        Ok(())
+    }
     /// Table 8. The first increment is a second away.
     fn reset(&mut self) {
         self.regs = [0; 18];
@@ -207,6 +239,37 @@ mod tests {
         let bytes = (0..n).map(|_| d.read()).collect();
         d.stop();
         bytes
+    }
+    #[test]
+    fn battery_keeps_ram_weekday_and_divider_across_runs() {
+        let (clock, state, mut d) = chip(128);
+        write(&mut d, 3, &[0xab, 0x58, 0x59, 0x23, 0x28, 1, 2, 0x24]);
+        clock.cycle.store(192, Relaxed);
+        let (next, restored, mut reader) = chip(128);
+        next.cycle.store(1000, Relaxed);
+        restored.lock().unwrap().restore(&state.lock().unwrap().snapshot()).unwrap();
+        next.cycle.store(1063, Relaxed);
+        assert_eq!(read(&mut reader, 0, 18), read(&mut d, 0, 18));
+        next.cycle.store(1064, Relaxed);
+        assert_eq!(read(&mut reader, 3, 8), [0xab, 0, 0, 0, 0x29, 2, 2, 0x24]);
+    }
+    #[test]
+    fn battery_keeps_stop_and_os_and_rejects_bad_images_without_mutation() {
+        let (_, state, mut d) = chip(128);
+        write(&mut d, 0, &[0x22]);
+        let image = state.lock().unwrap().snapshot();
+        let (clock, restored, mut reader) = chip(128);
+        restored.lock().unwrap().restore(&image).unwrap();
+        clock.cycle.store(1024, Relaxed);
+        assert_eq!(read(&mut reader, 0, 18), read(&mut d, 0, 18));
+        let mut s = restored.lock().unwrap();
+        assert!(s.restore(&image[..41]).is_err());
+        for i in [0, 8, 16, 24, 29, 32, 33] {
+            let mut bad = image;
+            bad[i] = 0xff;
+            assert!(s.restore(&bad).is_err());
+            assert_eq!(s.snapshot(), image);
+        }
     }
     /// Set the time at `clock` cycle `at`, step to `then` and read it.
     fn set_then_read(clock: &ImuMotion, d: &mut Pcf85063, at: u64, time: [u8; 7], then: u64) -> Vec<u8> {

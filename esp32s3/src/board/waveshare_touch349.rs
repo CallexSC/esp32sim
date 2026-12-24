@@ -106,6 +106,7 @@ impl BoardModel for WaveshareTouch349 {
             (1, 0x3b, Box::new(AxsTouch { contact: self.contact.clone(), reports: self.reports.clone(), ..Default::default() })),
         ]
     }
+    fn pcf85063(&self) -> Option<Pcf85063Shared> { Some(self.rtc.clone()) }
     fn set_rtc_epoch(&mut self, seconds: u64) -> bool { self.rtc.lock().unwrap().set_epoch(seconds) }
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> { Some((640, 172, self.panel.landscape(), self.display_version())) }
     fn gram(&self) -> Option<(Vec<u16>, usize, usize)> { Some((self.panel.ram.gram.clone(), 172, 640)) }

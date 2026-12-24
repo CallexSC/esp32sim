@@ -206,6 +206,7 @@ impl BoardModel for WaveshareAmoled175 {
     fn display_state(&self) -> Option<(bool, bool, u8)> { Some((self.panel.display_on(), self.panel.sleeping(), self.panel.brightness())) }
     fn set_imu_motion(&mut self, mode: u32) -> bool { self.imu.mode.store(mode, Ordering::Relaxed); true }
     fn imu_motion(&self) -> u32 { self.imu.mode.load(Ordering::Relaxed) }
+    fn pcf85063(&self) -> Option<Pcf85063Shared> { Some(self.rtc.clone()) }
     fn set_rtc_epoch(&mut self, seconds: u64) -> bool { self.rtc.lock().expect("PCF85063A state mutex poisoned").set_epoch(seconds) }
     fn input_levels(&self) -> Vec<(u8, bool)> {
         vec![(PIN_AMOLED175_BOOT, true), (PIN_AMOLED175_TOUCH_INT, self.touch_irq_level)]
