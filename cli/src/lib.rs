@@ -48,6 +48,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --console usb|uart0|both|none   which consoles to print (uart0 shows the ROM and bootloader)");
     eprintln!("  --imu-motion N        scripted sensor motion: 0 at rest, 1 the 30 s tilt/flip/shake script");
     eprintln!("                        (amoled18-v2, amoled175, mosaico; on --board custom it drives lsm6ds3 and mpu6500/mpu6886/mpu9250 and drifts aht20)");
+    eprintln!("  --rtc-file PATH       retain PCF85063 state across runs (virtual time pauses between runs, separate from flash)");
     eprintln!("  --rtc-epoch S         start the board's RTC set to S (Unix seconds, UTC, 2000-2099), as a board that kept its battery (amoled175, waveshare-touch-lcd-3.49)");
     eprintln!("  --wifi ssid=…,psk=…   a virtual access point with DHCP, DNS, NTP and NAT to the host network");
     eprintln!("  --wifi-sta ssid=…,psk=…   a virtual station that joins the guest's own access point (not the P4;");
@@ -233,6 +234,7 @@ pub struct Opts {
     pub imu_motion: Option<u32>,
     /// `--rtc-epoch S`: the board's real-time clock starts set to S, Unix seconds (UTC) in 2000 through 2099
     pub rtc_epoch: Option<u64>,
+    pub rtc_file: Option<String>,
     pub max_insns: u64, pub max_seconds: Option<f64>, pub script: Option<String>, pub script_uart_crlf: bool, pub serial: Option<String>,
     /// `--exit-on TEXT`, `--timeout DURATION` (wall clock), `--inject DATA` / `--inject-on TEXT` (paired by position)
     pub exit_on: Option<String>, pub timeout: Option<std::time::Duration>, pub injects: Vec<String>, pub inject_ons: Vec<String>,
@@ -295,6 +297,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             "--spi2-timing" => o.spi2_timing = true,
             "--measured-te" => o.measured_te = true,
             "--imu-motion" => o.imu_motion = Some(next().parse().unwrap_or_else(|_| usage_error("--imu-motion: expected a mode number (0 rest, 1 handling script)"))),
+            "--rtc-file" => o.rtc_file = Some(next()),
             "--rtc-epoch" => o.rtc_epoch = Some(next().parse().ok().filter(|s| (RTC_EPOCH_MIN..=RTC_EPOCH_MAX).contains(s))
                 .unwrap_or_else(|| usage_error(&format!("--rtc-epoch: expected Unix seconds in 2000 through 2099 ({RTC_EPOCH_MIN} to {RTC_EPOCH_MAX})")))),
             "--wifi" => o.wifi.push(next()),
@@ -413,6 +416,15 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
         // flags for a board model in the emulator: refused before the peer gets its `hello`
         for (flag, on) in [("--cam-image", o.cam_image.is_some()), ("--imu-motion", o.imu_motion.is_some()), ("--rtc-epoch", o.rtc_epoch.is_some()), ("--measured-te", o.measured_te), ("--display-rotate", o.display_rotate.is_some())] {
             if on { usage_error(&format!("{flag}: needs a board model in the emulator, not --board socket:/tcp:")); }
+        }
+    }
+    if let Some(path) = &o.rtc_file {
+        if !matches!(o.chip.as_str(), "s3" | "esp32s3") || socket_board::Endpoint::parse(&o.board).is_some() {
+            usage_error("--rtc-file requires an emulated S3 board with a PCF85063");
+        }
+        if o.rtc_epoch.is_some() { usage_error("--rtc-file and --rtc-epoch are mutually exclusive"); }
+        if [o.flash_file.as_ref(), o.flash_out.as_ref()].into_iter().flatten().any(|other| same_target(path, other)) {
+            usage_error("--rtc-file needs a separate file from flash");
         }
     }
     if o.rtc_epoch.is_some() && !matches!(o.chip.as_str(), "s3" | "esp32s3") { usage_error("--rtc-epoch: the board with a clock model is on the S3 (--board waveshare-amoled175)"); }
@@ -1038,8 +1050,37 @@ fn set_display_rotate<S: Soc>(m: &mut Machine<S>, o: &Opts) {
     m.display_rotate = o.display_rotate;
 }
 
+/// Compare output names even before the first run creates either file.
+fn same_target(a: &str, b: &str) -> bool {
+    fn target(name: &str) -> std::path::PathBuf {
+        let p = std::path::Path::new(name);
+        p.canonicalize().unwrap_or_else(|_| {
+            let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+            dir.canonicalize().unwrap_or_else(|_| dir.to_owned()).join(p.file_name().unwrap_or_default())
+        })
+    }
+    let (a, b) = (target(a), target(b));
+    a == b || cfg!(windows) && a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+}
+
 /// Everything after the chip is set up: images, boot, observers, the run, the reports.
 fn run<S: Soc>(mut m: Machine<S>, o: &Opts) {
+    let rtc = o.rtc_file.as_deref().map(|name| {
+        let chip = m.bus.board_ref().pcf85063().unwrap_or_else(|| usage_error("--rtc-file: board has no PCF85063"));
+        let path = std::path::Path::new(name);
+        esp_soc::flash::check_writable(path).unwrap_or_else(|e| usage_error(&format!("--rtc-file: {e}")));
+        match std::fs::File::open(path) {
+            Ok(file) => {
+                use std::io::Read;
+                let mut data = Vec::new();
+                file.take(43).read_to_end(&mut data).unwrap_or_else(|e| usage_error(&format!("--rtc-file {name}: {e}")));
+                chip.lock().unwrap().restore(&data).unwrap_or_else(|e| usage_error(&format!("--rtc-file {name}: {e}")));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => usage_error(&format!("--rtc-file {name}: {e}")),
+        }
+        (path, chip)
+    });
     let approximate = o.approximate_timing.then(|| {
         let mut config = esp32s3::ApproximateTimingConfig::default();
         if o.approximate_cache && o.approximate_memory.is_none() {
@@ -1072,8 +1113,8 @@ fn run<S: Soc>(mut m: Machine<S>, o: &Opts) {
     let t0 = std::time::Instant::now();
     m.host.deadline = o.timeout.map(|d| t0.checked_add(d).unwrap_or_else(|| usage_error("--timeout: too long")));
     m.web_restart = !o.no_reboot;
-    // A run that saves its flash has to survive a signal long enough to save it.
-    let signal_poll = o.flash_file.is_some();
+    // A run with persistent state has to survive a signal long enough to save it.
+    let signal_poll = o.flash_file.is_some() || rtc.is_some();
     if signal_poll { interrupt::install(); }
     let (reboot, app) = (!o.no_reboot && boot == "rom", boot == "app");
     let (insns, ended) = match cmds { Some(cmds) => run_usb_host(&mut m, &cmds, o.max_insns, reboot, app), None => (o.max_insns, None) };
@@ -1083,9 +1124,20 @@ fn run<S: Soc>(mut m: Machine<S>, o: &Opts) {
     };
     let dt = t0.elapsed().as_secs_f64();
     let interrupted = signal_poll && interrupt::pending();
-    if interrupted { eprintln!("[emu] signal: stopping to write the flash image"); }
+    if interrupted { eprintln!("[emu] signal: stopping to write {}", if rtc.is_some() { "persistent state" } else { "the flash image" }); }
     report(&mut m, o, (!interrupted).then_some(stop), dt);
-    let saved = save_flash(&m, o);
+    let mut saved = save_flash(&m, o);
+    if let Some((path, chip)) = rtc {
+        // Never replace a flash image written through an alias of the RTC path.
+        let image = chip.lock().unwrap().snapshot();
+        if path.metadata().is_ok_and(|meta| meta.len() != image.len() as u64) {
+            eprintln!("--rtc-file: {} changed size during the run", path.display());
+            saved = false;
+        } else if let Err(e) = esp_soc::flash::write(path, &image) {
+            eprintln!("--rtc-file: {e}");
+            saved = false;
+        }
+    }
     let pending = m.bus.ble_pending_commands();
     if pending != 0 { eprintln!("[ble] {pending} command(s) still pending at end of run"); }
     if let Some(model) = approximate { eprintln!("[emu] approximate timing totals: {:?}", model.stats()); }

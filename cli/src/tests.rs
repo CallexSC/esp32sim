@@ -639,6 +639,18 @@ fn touch349_memory_and_rtc() {
 }
 
 #[test]
+fn rtc_file_requires_distinct_storage_and_both_s3_clocks_support_it() {
+    assert!(same_target("battery.rtc", "./battery.rtc"));
+    assert!(!same_target("battery.rtc", "flash.bin"));
+    for board in ["waveshare-touch-lcd-3.49", "waveshare-amoled175"] {
+        let args = ["esp32sim", "--board", board, "--rtc-file", "battery.rtc"].map(String::from);
+        let o = parse(&args, "esp32s3");
+        assert_eq!(o.rtc_file.as_deref(), Some("battery.rtc"));
+        assert!(setup_s3(&o).bus.board.pcf85063().is_some());
+    }
+}
+
+#[test]
 fn rtc_epoch_is_parsed_and_the_amoled175_takes_it() {
     let args = |seconds: &str| -> Vec<String> { ["esp32sim", "--board", "waveshare-amoled175", "--rtc-epoch", seconds].map(String::from).to_vec() };
     // 2000-01-01T00:00:00Z and 2099-12-31T23:59:59Z, the ends of the calendar.
