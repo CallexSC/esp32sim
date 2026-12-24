@@ -205,3 +205,65 @@ foreach ($port in 'usb','uart0') {
 Windows PowerShell 5.1 and PowerShell 7.7.0 each passed all four runs. Each reproduced the 16 MiB image hash above, a single ROM banner per boot, firmware board v2 te=18 (Rev1.1 detected by guest), the pinned version, and pstotal=8388608 on the longer runs. Startup had 480 transfers of 11008 bytes. Pillow verified and decoded all eight 640×172 PNGs. Both sets matched the corresponding Round 1 hashes. Visual inspection of the 7.7 control and swipe showed TIME UNSET – SETTINGS and Nightride FM respectively, with zero and nine contact reports. Both negative simulator runs reported native code 2 and preserved the diagnostic. The 5.1 wrapper exited 1.
 
 Eight Python tests passed including a synthetic non-bootable package with changed identity, bytes and relocated partitions, malformed inputs, missing, truncated and wrong-size captures. Initial sandbox temporary-file access failed, resolved by setting both TEMP and TMP as above. Six filtered release tests passed (three AXS, two S3 board, one CLI). No full CI rerun. Initial erased LittleFS, unavailable SD and codec messages remain visible. No persistence, LEDC or other Round 2B work.
+
+## Round 2B — GPIO42 frequency
+
+Baseline b3535dbf, regression 2df7e440. Same RC1 ZIP, flash and S3 ROM hashes as Round 1. The app descriptor at flash 0x10090 reads v5.5.5. At Phosphor 7134d85, firmware/src/boards/touch349/Touch349Board.cpp, initBacklight and setDuty select low-speed channel 1, timer 3, 8 bits, RC_FAST, 50,000 Hz and active-low brightness. The calls do not check for success. The following evidence comes from guest register readback.
+
+### Calibration and divider
+
+The [S3 LEDC guide](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32s3/api-reference/peripherals/ledc.html) lists 80 MHz APB, 40 MHz XTAL and approximately 20 MHz RC_FAST with internal calibration. The more specific v5.5.5 [S3 clock definitions](https://github.com/espressif/esp-idf/blob/v5.5.5/components/soc/esp32s3/include/soc/clk_tree_defs.h) give SOC_CLK_RC_FAST_FREQ_APPROX = 17,500,000, the fixed oscillator already used by the simulator. The actual oscillator varies on silicon. Classic ESP32 has separate high/low banks, different timer fields and a nominal 8.5 MHz RC source (esp32/src/ledc.rs). Its selection rules do not apply here.
+
+- In esp-periph/src/timg.rs, TimerGroup::read always divided by RTC_SLOW_HZ (150 kHz), even for RTC_CAL_8MD256 = 1. See IDF v5.5.5 [rtc.h](https://github.com/espressif/esp-idf/blob/v5.5.5/components/esp_hw_support/port/esp32s3/include/soc/rtc.h) and [timer_group_reg.h](https://github.com/espressif/esp-idf/blob/v5.5.5/components/soc/esp32s3/register/soc/timer_group_reg.h). TIMG0 0x6001f068 = 0x0064a000, MAX[30:16] = 100, ready, CLK_SEL[14:13] = 1. At 0x6001f06c, VALUE[31:7] was floor(100 × 40 MHz / 150 kHz) = 26,666. Interpreted as a measurement of RC_FAST/256 this implies about 38.4 MHz.
+- Only S3 groups opt into the corrected selector 1. Count floor(100 × 40,000,000 × 256 / 17,500,000) = 58,514. Keep the 256 in the numerator to avoid truncating the source. This implies about 17,500,085 Hz before software rounding. Instant ready, other selectors, clock gates and scheduler behavior are unchanged. No new oscillator drift, calibration latency or timeout model.
+- [ledc_calculate_divisor](https://github.com/espressif/esp-idf/blob/v5.5.5/components/esp_driver_ledc/src/ledc.c) rounds source × 256 / (request × 2^resolution) to nearest. With 8 bits the raw Q10.8 divider goes from 768 to 350 (3 to 1.3671875). Expected effective frequency = 17,500,000 × 256 / (350 × 256) = 50,000 Hz exactly in this model. Adjacent codes are approximately 50,143 and 49,858 Hz. The exact match need not hold on hardware.
+- [ledc_reg.h](https://github.com/espressif/esp-idf/blob/v5.5.5/components/soc/esp32s3/register/soc/ledc_reg.h) and [ledc_ll.h](https://github.com/espressif/esp-idf/blob/v5.5.5/components/hal/esp32s3/include/hal/ledc_ll.h) define the source, timer and duty fields. GPIO42 routes channel 1, CONF0 = 7 enables output and selects timer 3. Duty 0x360 / 16 = 54 high counts of 256 (21.09375%). The CLI reads latched state via esp32s3/src/soc.rs pwm_output and esp-periph/src/ledc.rs channel_wave, independent of host timing. A test checks the first wrap after 1,600 APB ticks. This is a register-derived observation, not an edge capture or a light measurement.
+
+### Observed 10-second swipe
+
+| Register or observation | Before | After |
+|---|---|---|
+| TIMG0 0x6001f06c | 0x00341500 | 0x00724900 |
+| LEDC clock 0x600190d0 | 2 | 2 |
+| Timer 3 0x600190b8, divider [21:4], resolution [3:0] | 0x3008 | 0x15e8 |
+| Channel 1 0x60019014 / 1c / 24 | 7 / 0x360 / 0x360 | unchanged |
+| GPIO42 | 22,786.458 Hz, 21.09% | 50,000.000 Hz, 21.09% |
+| Instructions core 0 / 1 | 119764542 / 251096310 | unchanged |
+
+Round 2A harness passed on unchanged RC1. All four fresh boots identified board v2 te=18, reported 50,000.000 Hz and 21.09% on GPIO42 and no supported PWM on GPIO8. Longer runs reported 8,388,608 bytes PSRAM. All four decoded 640×172 PNG hashes matched the Round 1 table above. Startup had 480 transfers of 11,008 bytes. Plain and swipe reproduced the control and navigation screens with 0 and 9 contact reports. No observed regression within this coverage.
+
+### Checkpoint and reproduction
+
+Correction 0503e67b. For the failing checkpoint use 2df7e440 with the test environment below and `cargo test --release --no-fail-fast -p esp-periph -p esp32s3 --lib -- ledc_rc_fast_calibration s3_timer_three`. The S3 calibration assertion failed with 26,666 vs 58,514. The independent PWM test already passed for APB, XTAL and RC_FAST with integer and fractional dividers, 8/10-bit resolution and wrap-boundary duty checks. After correction all 43 filtered library tests passed (21 esp-periph, 3 esp-soc, 13 classic, 4 S3, 2 CLI), plus 12 PWM integration tests (2 C3, 5 C6, 5 S3). Used separate no-LTO release tests, then standard native fat-LTO release build (2m38s, SHA-256 DEC64ECD6530464659FCEF4DFF4495BE1DA529EE0A632D1CB9D7175BAEF4B980). No full CI or hardware run.
+
+PowerShell 7 from the repository root with the local Python 3.14 and Pillow 13 installation. Use the same probe on the baseline executable for comparison. The original before.log requested extra adjacent words. Local evidence under target/wavy/r2b includes red.log, green.log, pwm.log, build.log, before.log, after.log and harness.log. The captures and per-run logs are in the harness output directory. No raw captures committed.
+
+~~~powershell
+$env:ESP32SIM_ROM_DIR="$PWD/target/wavy/roms"
+$env:CARGO_TARGET_DIR="$PWD/target/wavy/native"
+$env:CARGO_PROFILE_RELEASE_LTO='false'
+cargo test --release --no-fail-fast -p esp-periph -p esp32s3 -p esp32 -p esp32sim -p esp-soc --lib -- ledc pwm timg use_xtal touch349 axs15231b --include-ignored --skip external_
+if ($LASTEXITCODE) { throw 'Library tests failed' }
+cargo test --release --no-fail-fast -p esp32s3 -p esp32c3 -p esp32c6 --test pwm -- --include-ignored --skip external_
+if ($LASTEXITCODE) { throw 'PWM integration failed' }
+$env:CARGO_TARGET_DIR=$null
+$env:CARGO_PROFILE_RELEASE_LTO=$null
+cargo build --release --bin esp32sim
+if ($LASTEXITCODE) { throw 'Build failed' }
+$python="$HOME/AppData/Local/Python/pythoncore-3.14-64/python.exe"
+./tools/wavy-boot.ps1 -Package ../phosphor/CHRISTMASMAGIC/Christmas-GM-RC1.zip -Python $python | Tee-Object -Variable lines
+$run = $lines[0] -replace '^Artifacts ', ''
+./target/release/esp32sim.exe --board waveshare-touch-lcd-3.49 --boot rom --rom web/wasm/fw/esp32s3_rev0_rom.elf --flash-image "$run/flash.bin" --console usb --max-seconds 10 --script tools/wavy-touch.txt --pwm 42 --pwm 8 --peek 0x60019014,5 --peek 0x600190b8,1 --peek 0x600190d0,1 --peek 0x6001f068,2 *> "$run/probe.log"
+if ($LASTEXITCODE) { throw 'Probe failed' }
+Select-String -Path "$run/probe.log" -Pattern '^60019|^6001f|^\[pwm\]'
+foreach ($name in 'early','startup','plain','swipe') {
+    $sha=(Get-FileHash "$run/$name.png").Hash
+    if (!(Select-String -SimpleMatch $sha .docs/DEVNOTES.md)) { throw "$name differs" }
+    "$name $sha"
+    Select-String -Path "$run/$name.stderr.log" -Pattern '^\[pwm\]|^\[touch349\]' | ForEach-Object { $_.Line }
+}
+~~~
+
+### Round 2A backlog only
+
+Move remaining firmware-specific verification expectations into regression fixtures. Tighten deterministic touch-count assertions. Pin Python tooling dependencies. Introduce optional evidence retention and cleanup. Avoid repeated package reads.

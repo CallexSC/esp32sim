@@ -7,7 +7,7 @@ Firmware paths below refer to Phosphor 7134d858b3adf13ff285afb1412578ae2b5eb2f9 
 | Circuit | RC1 wiring and behavior | Implementation boundary |
 |---|---|---|
 | AXS15231B | SPI3 mode 3, 40 MHz, QSPI CS9 CLK10 D0..3 GPIO11..14, TE21, reset EXIO5 | Host 3 selects the only panel. No pin validation or analog timing. |
-| Light | EXIO1 enable, GPIO42 active-low LEDC low-speed channel 1, 8 bits, requested 50 kHz | Backlight.h maps 0% to 256 and 100% to 0. Inspect high duty with --pwm 42. Framebuffer omits brightness and rail gating. |
+| Light | EXIO1 enable, GPIO42 active-low LEDC low-speed channel 1, timer 3, 8 bits, RC_FAST, requested 50 kHz | Backlight.h maps 0% to 256 and 100% to 0. Inspect high duty with --pwm 42. Framebuffer omits brightness and rail gating. |
 | Main I2C0 | SDA47 SCL48, TCA9554 0x20, PCF85063 0x51, QMI8658 0x6B | Existing register models. Unconnected expander inputs pulled high. RTC starts with OS set unless seeded, BCD calendar advances on virtual cycles. |
 | Expander | EXIO0 touch IRQ, 2/3 IMU IRQ, 4 RTC IRQ, 5 LCD reset, 6 SYS_EN, 7 amplifier | IRQ inputs inactive. Active-low reset sampled on board advance or SPI, including short assertions. Output/config/polarity readback. exio_high reports driven highs. Latch and amplifier have no electrical effect. |
 | Touch I2C1 | SDA17 SCL18, AXS 0x3B | One polled contact. Bus and address select devices. No gesture or IRQ synthesis. |
@@ -29,6 +29,10 @@ The observed commands are 11, 36 00, 3A 55, then the **board-supplied** vendor l
 CASET and RASET bounds are inclusive. RC1 repeats CASET 0..171 and omits RASET in QSPI mode. First RAMWR starts at the origin, then 19 RAMWRC writes retain row position. Each chunk has 32 native rows or 11,008 bytes. SWAP_BYTES=true on little-endian S3 makes RGB565 high-byte first. Landscape (x,y) maps to native (171-y,x). GRAM is 172 by 640. Display and input use 640 by 172. A frame has 110,080 pixels or 220,160 bytes.
 
 35 enables a synthetic 60 Hz square wave on GPIO21. 34 and reset disable it. Only vertical mode is modeled. At 240 MHz a half-cycle lasts 2,000,000 cycles. detectRevision polls for 150 ms and accepts 6..80 transitions. No revision flag is injected.
+
+## Backlight clock
+
+RC1 calibrates RC_FAST via TIMG0 selector 1 (RC_FAST divided by 256). The S3 model counts 58,514 crystal cycles per 100 divided cycles using a fixed 17.5 MHz oscillator and 40 MHz crystal. Timer 3's Q10.8 divider of 350/256 gives 50 kHz at 8 bits. GPIO42 high duty of 54/256 means 202/256 active low. See [Round 2B](DEVNOTES.md#round-2b--gpio42-frequency) for registers, IDF references and limits.
 
 ## Touch transactions
 
