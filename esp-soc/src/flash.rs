@@ -51,7 +51,9 @@ pub fn write(path: &Path, image: &[u8]) -> Result<(), String> {
     let dir = match path.parent() { Some(d) if !d.as_os_str().is_empty() => d, _ => Path::new(".") };
     let tmp = temporary(dir, &file_name.to_string_lossy());
     let keep = std::fs::metadata(path).ok().map(|m| m.permissions());
-    let result = write_file(&tmp, image, keep).and_then(|()| std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display())));
+    // Only clean up a temporary file we actually created.
+    let file = std::fs::File::create_new(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let result = write_file(file, &tmp, image, keep).and_then(|()| std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display())));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
         return result;
@@ -69,7 +71,7 @@ pub fn check_writable(path: &Path) -> Result<(), String> {
     if path.is_dir() { return Err(format!("{}: is a directory", path.display())); }
     let dir = match path.parent() { Some(d) if !d.as_os_str().is_empty() => d, _ => Path::new(".") };
     let tmp = temporary(dir, &file_name.to_string_lossy());
-    std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::File::create_new(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let _ = std::fs::remove_file(&tmp);
     Ok(())
 }
@@ -87,8 +89,7 @@ fn temporary(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!(".{}.{}.tmp", name, std::process::id()))
 }
 
-fn write_file(path: &Path, image: &[u8], permissions: Option<std::fs::Permissions>) -> Result<(), String> {
-    let mut file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+fn write_file(mut file: std::fs::File, path: &Path, image: &[u8], permissions: Option<std::fs::Permissions>) -> Result<(), String> {
     // Before the data, so the image is never readable by more than the target was.
     if let Some(p) = permissions { file.set_permissions(p).map_err(|e| format!("{}: {e}", path.display()))?; }
     file.write_all(image).map_err(|e| format!("{}: {e}", path.display()))?;

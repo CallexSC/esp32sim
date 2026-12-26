@@ -418,14 +418,11 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             if on { usage_error(&format!("{flag}: needs a board model in the emulator, not --board socket:/tcp:")); }
         }
     }
-    if let Some(path) = &o.rtc_file {
+    if o.rtc_file.is_some() {
         if !matches!(o.chip.as_str(), "s3" | "esp32s3") || socket_board::Endpoint::parse(&o.board).is_some() {
             usage_error("--rtc-file requires an emulated S3 board with a PCF85063");
         }
         if o.rtc_epoch.is_some() { usage_error("--rtc-file and --rtc-epoch are mutually exclusive"); }
-        if [o.flash_file.as_ref(), o.flash_out.as_ref()].into_iter().flatten().any(|other| same_target(path, other)) {
-            usage_error("--rtc-file needs a separate file from flash");
-        }
     }
     if o.rtc_epoch.is_some() && !matches!(o.chip.as_str(), "s3" | "esp32s3") { usage_error("--rtc-epoch: the board with a clock model is on the S3 (--board waveshare-amoled175)"); }
     if (o.ble_observe || o.ble_scan) && !o.ble_full { usage_error("BLE central/observer use requires --ble full"); }
@@ -458,6 +455,7 @@ pub fn run_cli(default_chip: &str) {
     if o.cam_stream.is_some() != o.cam_size.is_some() { usage_error("--cam-stream and --cam-size must be supplied together"); }
     validate_timing(&o).unwrap_or_else(|e| usage_error(&e));
     if o.approximate_cache { cache_config().unwrap_or_else(|e| usage_error(&e)); }
+    storage::check(&o);
     // A flash target that cannot be written fails here, not after the whole run.
     for (path, flag) in [(o.flash_file.as_deref(), "--flash-file"), (o.flash_out.as_deref(), "--flash-out")] {
         if let Some(Err(e)) = path.map(|p| esp_soc::flash::check_writable(std::path::Path::new(p))) { usage_error(&format!("{flag}: {e}")); }
@@ -542,6 +540,11 @@ fn set_camera_image(board: &mut esp_soc::Board, path: Option<&str>) {
 fn run_cosim(o: &Opts) {
     if !matches!(o.chip.as_str(), "p4" | "esp32p4") { usage_error("--coproc: the co-processor joins an ESP32-P4 (--chip p4)"); }
     let spec = cosim::CoprocSpec::parse(o.coproc.as_deref().unwrap()).unwrap_or_else(|e| usage_error(&format!("--coproc: {e}")));
+    if let Some(rom) = spec.rom.as_ref().map(PathBuf::from).or_else(|| find_rom(<esp32c6::C6 as Soc>::ROM_ELF)) {
+        storage::check_input(o, &rom);
+    }
+    for p in [&spec.bootloader, &spec.ptable, &spec.app, &spec.console].into_iter().flatten()
+        .chain(&spec.elfs).chain(spec.otadata.iter().map(|x| &x.0)) { storage::check_input(o, p.as_ref()); }
     if p4_rev3(o) { run_cosim_on::<esp32p4::RevGe3>(o, &spec) } else { run_cosim_on::<esp32p4::RevLt3>(o, &spec) }
 }
 
@@ -1050,18 +1053,9 @@ fn set_display_rotate<S: Soc>(m: &mut Machine<S>, o: &Opts) {
     m.display_rotate = o.display_rotate;
 }
 
-/// Compare output names even before the first run creates either file.
-fn same_target(a: &str, b: &str) -> bool {
-    fn target(name: &str) -> std::path::PathBuf {
-        let p = std::path::Path::new(name);
-        p.canonicalize().unwrap_or_else(|_| {
-            let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
-            dir.canonicalize().unwrap_or_else(|_| dir.to_owned()).join(p.file_name().unwrap_or_default())
-        })
-    }
-    let (a, b) = (target(a), target(b));
-    a == b || cfg!(windows) && a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
-}
+mod storage;
+#[cfg(test)]
+use storage::same_target;
 
 /// Everything after the chip is set up: images, boot, observers, the run, the reports.
 fn run<S: Soc>(mut m: Machine<S>, o: &Opts) {
@@ -1293,6 +1287,7 @@ fn prepare<S: Soc>(m: &mut Machine<S>, o: &Opts) -> String {
     if !o.breaks.is_empty() { m.add_observer(Box::new(Breakpoints { pcs: o.breaks.clone() })); }
     if o.trace { m.add_observer(Box::new(Trace { from: o.trace_from })); }
     let rom = o.rom.clone().or_else(|| find_rom(S::ROM_ELF));
+    if let Some(path) = &rom { storage::check_input(o, path); }
     match &rom {
         Some(r) => match std::fs::read(r) { Ok(d) => { m.load_rom(&d).expect("rom"); eprintln!("[emu] ROM loaded from {}", r.display()); } Err(e) => eprintln!("[emu] no ROM ({}): {}", r.display(), e) },
         None if boot == "rom" => { eprintln!("[emu] no {} mask ROM ELF found (pass --rom, or use --boot app)", S::NAME); std::process::exit(2) }

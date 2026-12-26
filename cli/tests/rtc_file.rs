@@ -19,7 +19,7 @@ fn fixture() -> PathBuf {
 fn command(dir: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_esp32sim"));
     c.current_dir(dir).args(["--board", "waveshare-touch-lcd-3.49", "--boot", "app", "--app", "spin.bin",
-        "--no-dump", "--max-insns", "10000"]);
+        "--no-dump", "--max-insns", "65536"]);
     c
 }
 
@@ -39,11 +39,14 @@ fn rtc_alone_resumes_the_divider_and_saves_on_graceful_stops() {
     assert_eq!(first.len(), 42);
     assert_eq!(&first[..8], b"PCF85063");
     let left = |b: &[u8]| u64::from_le_bytes(b[16..24].try_into().unwrap());
-    run(&d, &["--rtc-file", "clock", "--exit-on", "never"], 1);
+    run(&d, &["--rtc-file", "clock"], 0);
     let second = fs::read(&path).unwrap();
     assert!(left(&second) < left(&first));
-    run(&d, &["--rtc-file", "other", "--max-insns", "20000"], 0);
-    assert_eq!(second, fs::read(d.join("other")).unwrap());
+    // Each process runs the same instruction budget. Compare actual phase deltas,
+    // since translated blocks may overshoot a requested instruction count.
+    assert_eq!(240_000_000 - left(&first), left(&first) - left(&second));
+    run(&d, &["--rtc-file", "other", "--exit-on", "never"], 1);
+    assert_eq!(fs::read(d.join("other")).unwrap().len(), 42);
     run(&d, &["--rtc-file", "timed", "--timeout", "1ms", "--max-insns", "1000000000"], 124);
     assert_eq!(fs::read(d.join("timed")).unwrap().len(), 42);
 }
@@ -72,7 +75,7 @@ fn persistence_conflicts_precede_any_output() {
         ("--rtc-file", "--flash-image", "alias"), ("--rtc-file", "--flash-file", "sub/../original"),
         ("--rtc-file", "--flash-out", file.to_str().unwrap()), ("--rtc-file", "--tft-png", "./original"),
         ("--rtc-file", "--regtrace", "alias"), ("--flash-out", "--flash-image", "alias"),
-        ("--flash-file", "--flash-out", "alias"), ("--flash-file", "--pcap", "alias"),
+        ("--flash-file", "--flash-out", "alias"), ("--flash-file", "--wav", "alias"),
     ] {
         assert!(run(&d, &[flag, "original", other, path, "--buslog", "unused"], 2).contains("separate"));
         assert_eq!(fs::read(&file).unwrap(), b"preserve");
