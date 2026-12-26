@@ -89,6 +89,10 @@ def encode(obj):
     return json.dumps(obj, sort_keys=True, indent=2).encode()
 
 
+def manifest(meta):
+    return encode(dict(meta, checksum=digest(encode(meta))))
+
+
 def rtc_after(data, seconds):
     # PCF85063 snapshot and BCD layout from esp-soc/src/devices/pcf85063.rs.
     require(len(data) == 42 and data[:16] == RESET[:16])
@@ -190,6 +194,8 @@ class Store:
     def commit(self, folder, meta, flash, rtc, boot=None):
         # Immutable, content-addressed blobs. device.json is the sole commit point.
         updated = dict(meta, lastBoot=boot, lastSave=int(self.clock()), flash=digest(flash), rtc=digest(rtc))
+        if boot is not None:
+            require(boot <= updated["lastSave"], "Clock moved backwards. Correct host time and retry.")
         for kind, data in (("flash", flash), ("rtc", rtc)):
             blob = check(folder / "Persistent" / (updated[kind] + "." + kind + ".bin"))
             if not blob.exists():
@@ -198,18 +204,29 @@ class Store:
                 require(read(blob, len(data)) == data)
         current = folder / "device.json"
         backup = folder / "Backups" / "previous.json"
+        obsolete = []
         if "flash" in meta:
-            require(read(current) == encode(meta), "State changed on disk. Save blocked.")
-            write(backup, encode(meta))
-        write(current, encode(updated))
-        # Never delete anything except simulator blobs outside both retained generations.
-        try:
-            for p in (folder / "Persistent").iterdir():
-                match = re.fullmatch(r"([0-9a-f]{64})\.(flash|rtc)\.bin", p.name)
-                if match and match[1] not in (updated[match[2]], meta.get(match[2])):
-                    check(p).unlink()
-        except (OSError, Invalid):
-            pass
+            require(read(current) == manifest(meta), "State changed on disk. Save blocked.")
+            if check(backup).exists():
+                previous = json.loads(read(backup))
+                require(isinstance(previous, dict))
+                require(previous.pop("checksum") == digest(encode(previous)) and previous["id"] == meta["id"])
+                for key in ("flash", "rtc"):
+                    old = previous[key]
+                    require(re.fullmatch("[0-9a-f]{64}", old))
+                    if old not in (meta[key], updated[key]):
+                        obsolete.append(folder / "Persistent" / (old + "." + key + ".bin"))
+            for key, size in (("flash", SIZE), ("rtc", 42)):
+                if meta[key] != updated[key]:
+                    require(digest(read(folder / "Persistent" / (meta[key] + "." + key + ".bin"), size)) == meta[key])
+            write(backup, manifest(meta))
+        write(current, manifest(updated))
+        # Clean only files referenced by the superseded backup, after commit.
+        for path in obsolete:
+            try:
+                check(path).unlink()
+            except (OSError, Invalid):
+                pass
         return updated
 
     def load(self, name):
@@ -217,7 +234,8 @@ class Store:
         folder = self.devices / name
         raw = read(folder / "device.json")
         m = json.loads(raw)
-        require(isinstance(m, dict) and encode(m) == raw and m.items() >= BOARD.items()
+        require(isinstance(m, dict) and m.pop("checksum") == digest(encode(m)))
+        require(manifest(m) == raw and m.items() >= BOARD.items()
                 and m["name"] == name and m["firmwareId"] == m["firmwareSha256"]
                 and re.fullmatch("[a-f0-9]{32}", m["id"])
                 and all(type(m[k]) is int and m[k] >= 0 for k in ("created", "lastSave"))
@@ -241,6 +259,8 @@ class Store:
             return "", b""
         now = time.monotonic()
         session = self.sessions.get(name)
+        if op == "close" and not session:
+            return "", b""
         if op == "open":
             require(not session or now - session["seen"] > 120,
                     "Device in use. End the other session or wait two minutes after a crash.")

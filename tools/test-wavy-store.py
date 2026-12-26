@@ -78,6 +78,28 @@ class Storage(unittest.TestCase):
         with self.assertRaises(db.Invalid):
             self.request("save", "Test", token, data[:-1])
 
+    def test_closed_interval(self):
+        token, _ = self.request("open", "Test")
+        rtc = bytearray(db.RESET)
+        rtc[28] = 0
+        self.request("save", "Test", token, rtc + hashlib.sha256(self.flash).digest())
+        self.request("close", "Test", token)
+        for now in (99, 367 * 86400):
+            self.store.clock = lambda: now
+            with self.assertRaises(db.Invalid):
+                self.request("open", "Test")
+        self.store.clock = lambda: 165
+        _, data = self.request("open", "Test")
+        self.assertEqual(data[28:31].hex(), "050100")
+
+    def test_corrupt_blob(self):
+        meta, _, _ = self.store.load("Test")
+        folder = self.store.devices / "Test" / "Persistent"
+        path = folder / (meta["rtc"] + ".rtc.bin")
+        path.write_bytes(bytes(42))
+        with self.assertRaises(db.Invalid):
+            self.request("open", "Test")
+
     def test_clock(self):
         self.assertEqual(db.rtc_after(db.RESET, 80), db.RESET)
         data = bytearray(db.RESET)

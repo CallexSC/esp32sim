@@ -52,6 +52,37 @@ function drain() {
   }
 }
 
+// Only a named device retains a comparison image. Keep the pending snapshot
+// until the server acknowledges it, including across ambiguous network errors.
+let baseline, candidate;
+async function checkpoint() {
+  const size = 42 + (16 << 20);
+  if (!emu || !baseline) throw Error('No persistent machine');
+  const ptr = wasm.esp32sim_alloc(size);
+  let snapshot;
+  try {
+    if (!ptr || wasm.esp32sim_wavy_state(emu, ptr, size, false)) throw Error('State unavailable');
+    snapshot = mem().slice(ptr, ptr + size);
+  } finally { if (ptr) wasm.esp32sim_free(ptr, size); }
+  candidate = snapshot.subarray(42);
+  const sectors = [];
+  for (let i = 0; i < candidate.length; i += 4096) {
+    for (let j = i; j < i + 4096; j++) {
+      if (candidate[j] !== baseline[j]) { sectors.push(i); break; }
+    }
+  }
+  const bytes = new Uint8Array(74 + sectors.length * 4098);
+  bytes.set(snapshot.subarray(0, 42));
+  bytes.set(new Uint8Array(await crypto.subtle.digest('SHA-256', candidate)), 42);
+  sectors.forEach((start, i) => {
+    const off = 74 + 4098 * i;
+    bytes[off] = start >>> 12;
+    bytes[off + 1] = start >>> 20;
+    bytes.set(candidate.subarray(start, start + 4096), off + 2);
+  });
+  postMessage({ checkpoint: bytes }, [bytes.buffer]);
+}
+
 let paused = false, parked = false;
 function loop() {
   if (!running) return;
@@ -136,7 +167,12 @@ onmessage = async (ev) => {
       return;
     }
     if (m.op === 'init') { bleVirtual = bleLink = false; frameAck = m.frameAck === true; traceEnabled = !!m.touchTrace; const r = await WebAssembly.instantiate(m.wasm, imports); wasm = r.instance.exports;  postMessage({ ready: true }); }
+    else if (m.op === 'checkpoint') {
+      try { await checkpoint(); } catch { postMessage({ checkpoint: null }); }
+    }
+    else if (m.op === 'committed') { baseline = candidate; candidate = null; }
     else if (m.op === 'create') {
+      baseline = candidate = null;
       running = paused = parked = false;
       // Keep credits for already posted frames until their ACKs arrive, but never send
       // a retained frame from the emulator being replaced.
@@ -154,7 +190,9 @@ onmessage = async (ev) => {
       if (emu !== 0 && wasm.esp32sim_cpu_hz) CPU_HZ = wasm.esp32sim_cpu_hz(emu);
       postMessage({ created: emu !== 0 });
     }
-    else if (m.op === 'load') { const rc = withBytes(new Uint8Array(m.data), (p, n) => m.at !== undefined ? wasm.esp32sim_load_at(emu, m.at >>> 0, p, n) : wasm.esp32sim_load(emu, m.kind, p, n)); postMessage({ loaded: m.at !== undefined ? 'at' + m.at : m.kind, ok: rc === 0 }); }
+    else if (m.op === 'load') {
+      if (m.persistent) baseline = new Uint8Array(m.data);
+      const rc = withBytes(new Uint8Array(m.data), (p, n) => m.at !== undefined ? wasm.esp32sim_load_at(emu, m.at >>> 0, p, n) : wasm.esp32sim_load(emu, m.kind, p, n)); postMessage({ loaded: m.at !== undefined ? 'at' + m.at : m.kind, ok: rc === 0 }); }
     else if (m.op === 'stub') { if (withBytes(enc.encode(m.spec), (p, n) => wasm.esp32sim_stub_spec(emu, p, n)) !== 0) setupError ||= 'invalid stub: ' + m.spec; }
     else if (m.op === 'wifi') {
       if (withBytes(enc.encode(m.spec), (p, n) => wasm.esp32sim_wifi(emu, p, n)) !== 0) setupError ||= 'invalid WiFi configuration (see console)';
@@ -186,6 +224,8 @@ onmessage = async (ev) => {
       running = false;
       if (!emu) throw new Error('no emulator to start');
       if (setupError) throw new Error(setupError);
+      if (m.rtc && withBytes(new Uint8Array(m.rtc), (p, n) => wasm.esp32sim_wavy_state(emu, p, n, true)))
+        throw Error('Invalid battery clock');
       applyExperiments(wasm, emu, experiments);
       if (smoothDisplay && (!wasm.esp32sim_set_smooth_display || wasm.esp32sim_set_smooth_display(emu, 1) !== 0)) throw new Error('smooth display publication is unsupported');
       // A manifest's `imu_motion`: the board's scripted handling (its IMU and magnetometers), from the first instruction.
@@ -225,6 +265,7 @@ onmessage = async (ev) => {
     }
     else if (m.op === 'stop') { running = false; postMessage({ stopped: 0 }); }
     else if (m.op === 'end') {
+      baseline = candidate = null;
       running = false;
       pendingFrame = null;
       if (emu) { wasm.esp32sim_delete(emu); emu = 0; }

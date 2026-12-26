@@ -74,6 +74,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 class Server(http.server.ThreadingHTTPServer):
     allow_reuse_address = False
 
+    # Drain authenticated writes on Ctrl+C before releasing the process lock.
+    daemon_threads = False
+
+    def get_request(self):
+        conn, address = super().get_request()
+        conn.settimeout(10)
+        return conn, address
+
     def server_bind(self):
         if sys.platform == "win32":
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -88,7 +96,7 @@ def main():
     args = parser.parse_args()
     if sys.version_info < (3, 12):
         parser.error("Use -Python with Python 3.12 or newer")
-    for name in "run.html emu.js workbench.js touch-input.js wasm/worker.js wasm/experiments.mjs wasm/jit.mjs wasm/pacing.mjs wasm/esp32sim.wasm".split():
+    for name in "run.html emu.js wavy-devices.mjs workbench.js workbench.css touch-input.js cardputer-input.js terminal.js netmon.js gpiotrace.js wasm/worker.js wasm/experiments.mjs wasm/jit.mjs wasm/pacing.mjs wasm/esp32sim.wasm".split():
         asset = WEB / name
         if not asset.is_file() or not asset.stat().st_size:
             parser.error(f"Missing {asset}. Restore web files or build Wasm per .docs/DEVNOTES.md Round 3A")
@@ -115,6 +123,7 @@ def main():
         except KeyboardInterrupt:
             print("Stopped.")
         finally:
+            server.server_close()
             with server.guard:
                 if server.store:
                     server.store.lock.close()

@@ -39,6 +39,9 @@
     if (m.log !== undefined) { console.log(m.log); onmessage && onmessage(JSON.stringify({ t: 'emu', msg: m.log })); return; }
     if (m.ble !== undefined) { onmessage && onmessage(JSON.stringify({ t: 'emu', msg: '[ble] ' + m.ble })); return; }
     if (m.ready) { ready = true; setStatus(failure || 'wasm loaded — choose firmware'); flush(); }
+    for (const key of ['checkpoint', 'started']) {
+      if (m[key] !== undefined && pending.has(key)) { pending.get(key)(m[key]); pending.delete(key); }
+    }
     if (m.created !== undefined) { const r = pending.get('created'); pending.delete('created'); r && r(m.created); }
     if (m.loaded !== undefined) { const r = pending.get('load' + m.loaded); pending.delete('load' + m.loaded); r && r(m.ok); }
     if (m.paused !== undefined) {
@@ -162,7 +165,7 @@
       // `c6:KIND` is the co-processor's image (the module's COPROC_KIND bit), as is a flash offset with bit 31 set
       const k = kind.startsWith('c6:') ? KINDS[kind.slice(3)] | 0x100 : KINDS[kind];
       const key = at !== undefined ? 'loadat' + at : 'load' + k;
-      const good = await ask(key, at !== undefined ? { op: 'load', at, data } : { op: 'load', kind: k, data }, [data]);
+      const good = await ask(key, at !== undefined ? { op: 'load', at, data } : { op: 'load', kind: k, data, persistent: !!cfg.rtc && kind === 'flash' }, [data]);
       if (!good) { setStatus('failed to load ' + (at !== undefined ? 'flash@0x' + at.toString(16) : kind) + ' (see console)'); return; }
     }
     for (const st of cfg.stubs || []) post({ op: 'stub', spec: stubSpec(st, cfg.symbols) });
@@ -171,6 +174,7 @@
     if (cfg.wifiNearby) post({ op: 'wifi-nearby', spec: cfg.wifiNearby });
     // a manifest's `ble`: the virtual BLE controller, located by that ELF's symbols (web/webble drives its peer)
     if (cfg.ble) post({ op: 'ble-virtual', elf: cfg.ble }, [cfg.ble]);
+    if (cfg.rtc) return ask('started', { op: 'start', rtc: cfg.rtc });
     post({ op: 'start', appDirect: !!cfg.appDirect });
   }
   // A network manifest boots several motes on one medium (esp32sim_net_*): the same files go to
@@ -241,6 +245,29 @@
   }).catch(() => {});
   // ---- manifest: ?wasm&fw=name → wasm/fw/name.json
   const fw = q.get('fw');
+  const secret = /^#wavy=([0-9a-f]{64})$/.exec(location.hash)?.[1];
+  if (secret && !fw && location.hostname === '127.0.0.1') {
+    history.replaceState(null, '', location.pathname + location.search);
+    import('./wavy-devices.mjs').then(({ mount }) => mount(secret, {
+      ready: () => ready,
+      async boot(data) {
+        const file = $('fw_rom').files[0];
+        let rom;
+        if (file) rom = await readFile(file);
+        else {
+          const r = await fetch('wasm/fw/' + romFor(wavy));
+          if (!r.ok) throw Error('Choose the S3 ROM ELF.');
+          rom = await r.arrayBuffer();
+        }
+        return boot({ board: wavy, flash_mb: 16, psram_mb: 8, console: 'usb', rtc: data.slice(0, 42) },
+                    [['rom', rom], ['flash', data.slice(42)]]);
+      },
+      snapshot: () => ask('checkpoint', { op: 'checkpoint' }),
+      ack: () => post({ op: 'committed' }),
+      pause: () => window.EmuLink.pause(true),
+      end: () => window.EmuLink.end(),
+    })).catch(e => setStatus('Device controls unavailable: ' + e.message));
+  }
   if (fw) {
     (async () => {
       const man = await (await fetch(`wasm/fw/${fw}.json`, { cache: 'no-cache' })).json();   // manifests are tiny: always revalidate, so a removed demo disappears at once
