@@ -607,3 +607,26 @@ pub extern "C" fn esp32sim_test_gpio_waveform() -> u32 {
     gpio_waveform_tests::run();
     24
 }
+
+/// Transfer one coherent guest flash and battery image between worker turns.
+/// On restore the ordinary flash loader has already run, so only the RTC is supplied.
+///
+/// # Safety
+/// Caller owns a live emulator and a disjoint writable buffer of len bytes.
+#[no_mangle]
+pub unsafe extern "C" fn esp32sim_wavy_state(e: *mut Emu, ptr: *mut u8, len: usize, restore: bool) -> u32 {
+    // SAFETY: The worker owns both allocations for the entire call.
+    let e = unsafe { &mut *e };
+    let MachineKind::S3(m) = &e.m else { return 1 };
+    let Some(rtc) = m.bus.board_ref().pcf85063() else { return 1 };
+    let Ok(mut rtc) = rtc.lock() else { return 1 };
+    if ptr.is_null() || len != if restore { 42 } else { 42 + 16 * 1024 * 1024 } { return 1; }
+    // SAFETY: The host provides len writable bytes, initialized on restore.
+    let buf = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
+    if restore { return rtc.restore(buf).is_err() as u32; }
+    let Some(image) = m.flash_image() else { return 1 };
+    if image.len() != len - 42 { return 1; }
+    buf[..42].copy_from_slice(&rtc.snapshot());
+    buf[42..].copy_from_slice(&image);
+    0
+}

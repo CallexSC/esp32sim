@@ -3,6 +3,9 @@ import argparse
 import http.server
 from pathlib import Path
 import socket
+import secrets
+import threading
+from wavy_store import Store, Invalid, SIZE
 import sys
 import webbrowser
 
@@ -16,6 +19,40 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+    def do_POST(self):
+        h = self.headers
+        if (h.get("Host") != self.server.origin[7:] or h.get("Origin") != self.server.origin
+                or h.get("Authorization") != "Bearer " + self.server.secret
+                or h.get("Transfer-Encoding") or not self.path.startswith("/device/")):
+            return self.send_error(403)
+        try:
+            n = int(h.get("Content-Length", "0"))
+            if not 0 <= n <= SIZE + 8300:
+                return self.send_error(413)
+            self.connection.settimeout(30)
+            body = self.rfile.read(n)
+            if len(body) != n:
+                return self.send_error(400)
+            with self.server.guard:
+                if not self.server.store:
+                    self.server.store = Store(self.server.root)
+                token, result = self.server.store.request(self.path[8:], h.get("Device", ""),
+                                                          h.get("Session", ""), body)
+            code = 200
+        except Invalid as exc:
+            code, token, result = 409, "", str(exc).encode()
+        except OSError as exc:
+            code, token = 507, ""
+            result = f"Storage error {exc.errno}. Check free space, permissions and device files.".encode()
+        except (ValueError, KeyError, TypeError, RecursionError, OverflowError):
+            code, token, result = 400, "", b"Invalid state. Check device.json and Backups."
+        self.send_response(code)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(result)))
+        self.send_header("Session", token)
+        self.end_headers()
+        self.wfile.write(result)
 
     def send_head(self):
         path = Path(self.translate_path(self.path))
@@ -47,6 +84,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8790)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--root", type=Path, default=Path.home() / "Wavy")
     args = parser.parse_args()
     if sys.version_info < (3, 12):
         parser.error("Use -Python with Python 3.12 or newer")
@@ -55,7 +93,7 @@ def main():
         if not asset.is_file() or not asset.stat().st_size:
             parser.error(f"Missing {asset}. Restore web files or build Wasm per .docs/DEVNOTES.md Round 3A")
     binary = asset.read_bytes()
-    if not binary.startswith(b"\0asm\1\0\0\0") or b"waveshare-touch-lcd-3.49" not in binary:
+    if not binary.startswith(b"\0asm\1\0\0\0") or b"esp32sim_wavy_state" not in binary or b"waveshare-touch-lcd-3.49" not in binary:
         parser.error("Incompatible esp32sim.wasm. Rebuild per .docs/DEVNOTES.md Round 3A")
     try:
         server = Server(("127.0.0.1", args.port),
@@ -64,7 +102,11 @@ def main():
         parser.error(f"Cannot bind port {args.port}. Try -Port 8791. {exc}")
     with server:
         server.origin = f"http://127.0.0.1:{args.port}"
-        url = server.origin + "/run.html?wasm"
+        server.guard = threading.Lock()
+        server.secret = secrets.token_hex(32)
+        server.root = args.root
+        server.store = None
+        url = server.origin + "/run.html?wasm#wavy=" + server.secret
         print(url, "Ready. Ctrl+C to stop.")
         try:
             if not args.no_browser:
@@ -72,6 +114,10 @@ def main():
             server.serve_forever()
         except KeyboardInterrupt:
             print("Stopped.")
+        finally:
+            with server.guard:
+                if server.store:
+                    server.store.lock.close()
 
 
 if __name__ == "__main__":
