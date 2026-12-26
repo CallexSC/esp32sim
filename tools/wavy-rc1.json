@@ -2,5 +2,21 @@
   "packageId": "Christmas-2026-RC1",
   "version": "v2.0.3-126-g7134d85",
   "packageSha256": "dff24e01f507d8ca2c0e6caf2197d6a0a962ef58a11e7ae50b80f51ed1938117",
-  "flashSha256": "1034d3effb4076e515014450b1b9f2ddec1596ecaeb842d9be4449a8adabc7e1"
+  "flashSha256": "1034d3effb4076e515014450b1b9f2ddec1596ecaeb842d9be4449a8adabc7e1",
+  "screenshots": {
+    "early": "2af287163095170e304a2be283492f06e9efc94960766ca67fa79d6c190d8ff6",
+    "startup": "942e5b17c7ad88bb55f9fea62c5a72c8492624de94fca89a1eef951b2744449e",
+    "plain": "fcbab571bcdcae7501f1df991817b0fc0bc88c038d75f2b067bc99fe99bfb0a1",
+    "swipe": "8b450ae32471e5fb526f2dce4e751fbb651b46bb7c87100f71bb009c54b55f8a",
+    "set": "43a3101d5a83300d4d199b051ee1142881e3a7c44d7b8f500a313f8787f50e0f",
+    "resume": "409973b6d012e4653208d00d25b13fbdbfddb4f5d05925e91eea27ea61b1c53c",
+    "again": "4efe04f9f1fcf69691005dfdffb600b81080b07028f1a4a75e8ee251b37c6cae",
+    "flashOnly": "fcbab571bcdcae7501f1df991817b0fc0bc88c038d75f2b067bc99fe99bfb0a1",
+    "rtcOnly": "fcbab571bcdcae7501f1df991817b0fc0bc88c038d75f2b067bc99fe99bfb0a1"
+  },
+  "savedFlash": {
+    "set": "fe82d51ed81ba05a5040191906da1efb92db8ac4188f0110e455c2a1fe40a209",
+    "resume": "20306e8a54da62f9a5eec2392a70ed87d2312daa813f8c95e905ff07657b263a",
+    "flash": "20306e8a54da62f9a5eec2392a70ed87d2312daa813f8c95e905ff07657b263a"
+  }
 }

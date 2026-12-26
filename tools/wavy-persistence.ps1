@@ -1,5 +1,5 @@
 # Windows PowerShell 5.1 or PowerShell 7 from the repository root. Start from the unchanged wavy-boot.ps1 image.
-param([Parameter(Mandatory)][string]$Flash)
+param([Parameter(Mandatory)][string]$Flash, [string]$Python = 'py')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/wavy-process.ps1"
 $fixture = Get-Content -Raw tools/wavy-rc1.json | ConvertFrom-Json
@@ -18,6 +18,9 @@ function Invoke-WavyRestart($name, $seconds, $valid, [string[]]$extra) {
     $lines = Get-Content -LiteralPath $log,"$dir/$name.stderr.log"
     if (@($lines -match '^ESP-ROM:').Count -ne 1 -or !($lines -match "\[RTC\] valid=$valid\b") -or
         $lines -match 'settings:|Guru Meditation|panicked') { throw "Unexpected boot in $log" }
+    if ((Get-FileHash -LiteralPath "$dir/$name.png").Hash -ne $fixture.screenshots.$name) {
+        throw "$name screenshot differs from the accepted guest display"
+    }
     $lines -match '\[RTC\]|RTC synchronized|mount failed'
 }
 
@@ -35,4 +38,6 @@ if (Select-String 'esp_littlefs:' -Path "$dir/again.log","$dir/again.stderr.log"
 Invoke-WavyRestart flashOnly 5 0 @('--flash-image',"$dir/set.bin")
 Copy-Item "$dir/set.rtc" "$dir/only.rtc"
 Invoke-WavyRestart rtcOnly 5 0 @('--flash-image',$Flash,'--rtc-file',"$dir/only.rtc")
+Invoke-WavyProcess $dir verify $Python @('tools/wavy-verify.py', $Flash, $dir)
+Get-Content -LiteralPath "$dir/verify.log"
 Get-ChildItem $dir -File | Get-FileHash | Select-Object Hash,Path

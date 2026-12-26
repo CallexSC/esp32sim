@@ -31,12 +31,14 @@ function Invoke-WavyRun($name, $seconds, [string[]]$extra) {
     if ($name -ne 'early' -and !($lines -match 'pstotal=8388608\b')) { throw "Missing PSRAM result in $log" }
     $version = [regex]::Escape($expected.version)
     foreach ($pattern in @('touch349: board v2 te=18\b', "firmware=$version(\s|$)",
-                            'GPIO42: [0-9.]+ Hz', 'on=true sleeping=false te=true')) {
+                            'GPIO42: 50000\.000 Hz, 21\.09% duty$', 'GPIO8: no supported running PWM$', 'on=true sleeping=false te=true')) {
         if (!($lines -match $pattern)) { throw "Missing $pattern in $log or $stderr" }
     }
     if ($lines -match 'display: (flush timeout|stuck)|Guru Meditation|panicked') { throw "Fault in $log or $stderr" }
     $lines -match '^\[touch349\]'
-    Write-Output "$png $((Get-FileHash -LiteralPath $png).Hash)"
+    $hash = (Get-FileHash -LiteralPath $png).Hash
+    if ($hash -ne $expected.screenshots.$name) { throw "$name differs from baseline: $hash" }
+    Write-Output "$png $hash"
 }
 
 Invoke-WavyRun early '1.2' @()
