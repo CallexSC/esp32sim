@@ -9,27 +9,11 @@ $ErrorActionPreference = 'Stop'
 $run = (New-Item -ItemType Directory -Path "target/wavy/$([guid]::NewGuid())").FullName
 Write-Output "Artifacts $run"
 
-function Invoke-WavyProcess($name, $exe, [string[]]$arguments) {
-    $out = "$run\$name.log"
-    $err = "$run\$name.stderr.log"
-    Write-Output "$out`n$err"
-    # Direct file redirection avoids PowerShell's native stderr error records.
-    # All arguments here are switches, values or file paths (no trailing slash).
-    $quoted = foreach ($arg in $arguments) {
-        if ($arg.Contains('"') -or $arg.EndsWith('\')) { throw "Invalid argument $arg" }
-        '"' + $arg + '"'
-    }
-    $process = Start-Process -FilePath $exe -ArgumentList $quoted -NoNewWindow -Wait -PassThru `
-        -RedirectStandardOutput $out -RedirectStandardError $err
-    if ($process.ExitCode -ne 0) {
-        throw "$name exited with code $($process.ExitCode). See $out and $err"
-    }
-    if (!(Get-Item -LiteralPath $out).Length) { throw "Empty log $out" }
-}
+. "$PSScriptRoot/wavy-process.ps1"
 
 $expected = Get-Content -Raw -LiteralPath $Fixture | ConvertFrom-Json
 $flash = "$run\flash.bin"
-Invoke-WavyProcess load $Python @('tools/wavy-flash.py', $Package, $flash, '--fixture', $Fixture)
+Invoke-WavyProcess $run load $Python @('tools/wavy-flash.py', $Package, $flash, '--fixture', $Fixture)
 Get-Content -LiteralPath "$run\load.log"
 if ((Get-FileHash -LiteralPath $flash).Hash -ne $expected.flashSha256) { throw "Bad flash $flash" }
 Write-Output $flash
@@ -41,7 +25,7 @@ function Invoke-WavyRun($name, $seconds, [string[]]$extra) {
     $log = "$run\$name.log"
     $stderr = "$run\$name.stderr.log"
     $png = "$run\$name.png"
-    Invoke-WavyProcess $name $Simulator ($common + @('--max-seconds',$seconds,'--tft-png',$png) + $extra)
+    Invoke-WavyProcess $run $name $Simulator ($common + @('--max-seconds',$seconds,'--tft-png',$png) + $extra)
     $lines = Get-Content -LiteralPath $log,$stderr
     if (@($lines -match '^ESP-ROM:').Count -ne 1) { throw "Expected one ROM boot in $log" }
     if ($name -ne 'early' -and !($lines -match 'pstotal=8388608\b')) { throw "Missing PSRAM result in $log" }
@@ -66,5 +50,5 @@ if (!(Select-String 'contact_reports=[1-9]' "$run\swipe.stderr.log") -or
     !(Select-String 'contact_reports=0\b' "$run\plain.stderr.log")) {
     throw 'Unexpected touch report counts'
 }
-Invoke-WavyProcess captures $Python @('tools/wavy-captures.py', $run)
+Invoke-WavyProcess $run captures $Python @('tools/wavy-captures.py', $run)
 Get-Content -LiteralPath "$run\captures.log"
