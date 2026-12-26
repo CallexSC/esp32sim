@@ -380,7 +380,7 @@ No blocking failure observed within demonstrated acceptance coverage. Independen
 
 Last reported five-hour allowance was 8% (25% user-reported start, 17 percentage points consumed, 2% mandatory reserve). Independent reproduction used local commands without further Codex implementation. Stop at this checkpoint pending the next explicitly authorized round.
 
-## Round 2D � native persistence safety and acceptance
+## Round 2D — native persistence safety and acceptance
 
 Start b064db62 after independent acceptance. Tests 871e03c8, PowerShell 60d4b8be, storage 623d130d, acceptance 12eb3a11, final executable sources 08ca6895. The following documentation commit closes the round.
 
@@ -439,3 +439,49 @@ Windows PowerShell 5.1 four-run evidence under target/wavy/70a08974-8583-4810-aa
 Final native release SHA-256 080CCE038C41E03658F2379318AEE77BC27F595DB76CAA0A8812169E6D53CE0D (retry.log). PowerShell 7 four-run harness target/wavy/cbb2d0cb-5b13-4da8-87de-0829863185ef passed before probe. Unchanged RC1 version, package and flash, four exact PNGs, v2 te=18, 8,388,608 bytes PSRAM on longer boots, 480 startup transfers, 0/9 plain/swipe contacts, swipe 119764542 + 251096310 instructions. Probe TIMG0 result 00724900, timer 000015e8, GPIO42 50000.000 Hz at 21.09% high and no supported GPIO8 PWM.
 
 Both final five-run sequences passed under target/wavy/persistence/6e6dc082-7be7-49f8-9d2a-d51f400116c3 (5.1) and 1d24cafd-ffc4-4f22-a7c2-1271885d194c (7). Same Round 2C set, resume and final hashes, outside regions unchanged, h24=0, migration done on resume, no third-boot mount error, RTC 12:01:02 / :12 / :22 and isolated RTC :07. Guest valid 0/1/1/0/0. Visual hashes match individually. Offline negative checks on disposable copies rejected one-bit changes to set.bin at 0xe000, resume.bin at 0x9010 and battery.rtc at byte 28.
+
+## Round 3A — interactive Virtual Wavy
+
+Start 722dc565 (Round 2D verified checkpoint). Browser implementation 4d73235b, regression tests 96596962, followed by this documentation checkpoint. Live account readings at the start of 2D and the 3A gate were respectively 99/100 and 69/95 percent remaining (five hours/week).
+
+The existing S3 Wasm factory calls esp32s3::board::make_board. Reuse its SPI panel, touch, RTC and peripheral state. web/emu.js offers local whole-flash load kind 5, locked 16/8 MiB choices, optional local ROM ELF or the existing site S3 ROM and USB console. File size and bootloader header checks (Arduino 3.3.12 S3 libs, IDF 5.5.5 bootloader_support/include/esp_app_format.h) catch obvious mistakes. They do not authenticate files or validate all partitions. Use trusted inputs. Keep the existing loader for ZIP assembly and validation, avoiding a second package implementation. No bundled firmware, uploads or new ROM distribution.
+
+web/run.html uses existing RGB565 frames, rotation and pointer mapping. The bezel is outside the interactive rectangle. BOOT drives the active-low GPIO0 input, PWR uses PowerInput::Key on GPIO16. Buttons accept pointer holds, Enter or Space and clear on exit/cancel/blur. Pause parks the current worker loop, resume adjusts its wall-time origin. Reset uses the existing ROM restart message and current in-memory flash. End session deletes the machine. Boot creates another from chosen files. Browser state is volatile. Power-key delivery does not model a power cut. No timing experiment, hardware contract change, SD, codec playback, provisioning, battery model or browser persistence.
+
+### Reproduce locally
+
+PowerShell from the checkout with existing dependencies. These settings follow tools/wasm-build.sh and tools/wasm-rustflags.sh. Scope them to this shell. Use a fresh shell for native builds. The S3 ELF must be supplied locally in web/wasm/fw or selected in Configure. Use the Round 2D fresh image or assemble another as below.
+
+~~~powershell
+$ErrorActionPreference='Stop'
+New-Item -ItemType Directory -Force target/tmp,target/wavy/r3a | Out-Null
+$python="$HOME/AppData/Local/Python/pythoncore-3.14-64/python.exe"
+& $python tools/wavy-flash.py ../phosphor/CHRISTMASMAGIC/Christmas-GM-RC1.zip target/wavy/r3a/flash.bin --fixture tools/wavy-rc1.json
+if ($LASTEXITCODE) {throw 'fixture'}
+$env:TEMP=$env:TMP="$PWD/target/tmp"
+$env:RUSTFLAGS='-Cllvm-args=-inline-threshold=2000'
+$env:CARGO_PROFILE_RELEASE_DEBUG='0'
+$env:CARGO_PROFILE_RELEASE_STRIP='debuginfo'
+cargo build --release --target wasm32-unknown-unknown -p esp32sim-wasm
+if ($LASTEXITCODE) {throw 'Wasm build failed'}
+Copy-Item target/wasm32-unknown-unknown/release/esp32sim_wasm.wasm web/wasm/esp32sim.wasm
+node tools/check-wasm-sections.mjs web/wasm/esp32sim.wasm
+if ($LASTEXITCODE) {throw 'sections'}
+node --test tools/wavy-ui-test.mjs tools/cardputer-input-test.mjs tools/touch-input-test.mjs tools/stopwatch-ui-test.mjs tools/amoled175-ui-test.mjs tools/wroom32-ui-test.mjs tools/webble-adapter.test.mjs tools/webble-worker.test.mjs tools/gpio-trace-ui-test.mjs tools/display-state-ui-test.mjs tools/display-rotate-ui-test.mjs
+if ($LASTEXITCODE) {throw 'UI'}
+node wasm/tests/timing-api.mjs web/wasm/esp32sim.wasm
+if ($LASTEXITCODE) {throw 'timing ABI'}
+$node="$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe"
+& $node tools/wasm-test.mjs hello
+if ($LASTEXITCODE) {throw 'hello'}
+& $python -m http.server 8790 --bind 127.0.0.1 --directory web
+~~~
+
+Open http://127.0.0.1:8790/run.html?wasm&touchTrace and choose Waveshare Touch LCD 3.49 Rev1.1. Confirm a short file fails, then select the assembled flash and Boot. Watch USB for ESP-ROM, board v2 te=18, firmware and pstotal=8388608. At about 8 guest seconds drag left across the middle from x=515 through 320 to 105, with roughly 250 ms between points. Release. Narrow the viewport to 480 px and reverse the drag with touch. In GPIO trace record pins 0 and 16 and hold each key. Confirm low/high pairs. Pause, check virtual time stays fixed, resume, reset, check a second guest banner and end the session. Smoke test /run.html?wasm&fw=hello. Stop the loopback server with Ctrl+C.
+
+### Local results
+
+- Production Wasm 5,763,946 bytes SHA-256 CEDFCB6DE555D0AFBF75747391179C405775DC0E3FC62ECDD612D87A3EA86B0C. Section check passed (no DWARF, name retained). Timing ABI passed. JIT handoff and hello (127 console lines) passed with installed Node 24.24.0. PATH Node 24.18.0 printed both successes but exited -1073740791 with a libuv UV_HANDLE_CLOSING assertion. No Node installation or upstream harness shutdown change. Windows CRLF prevented the BLE worker test from stripping imports, fixed its fixture regex. All 72 UI tests passed including key cancellation, pending touch release, invalid headers, local loading and upstream controls. Evidence privacy passed (2550 files). No full CI claim.
+- Real headless Edge 159.0.4402.78, loopback HTTP, isolated profile, CDP file selection and actual mouse, keyboard and emulated touch events. Local script target/wavy/r3a/browser.mjs (node target/wavy/r3a/browser.mjs on this checkout) and final evidence target/wavy/r3a/1798279263059/results.txt and PNGs. Keep profiles and raw evidence local. Earlier runs exposed a session-end scope error and label encoding issue, both corrected and rerun. No physical touchscreen validation.
+- Invalid short file rejected. Unchanged RC1 flash from cbb2d0cb-5b13-4da8-87de-0829863185ef booted via esp32s3-20210327. Observed v2 te=18, v2.0.3-126-g7134d85, 8 MiB PSRAM, RTC valid=0. Native 640×172 guest-clock.png showed TIME UNSET, guest-swipe.png showed Nightride FM, after-touch.png returned to TIME UNSET. Mouse x=515/320/105 and scaled touch x=105/320/515 at y=86, including releases. Scaled rectangle 436.96875 × 117.4375. Repacking each browser and matching native plain/swipe/plain capture with (r>>3)<<11 | (g>>2)<<5 | (b>>3) gave zero differing pixels. RGB888 expansion differs by at most one per channel due to rounding.
+- Trace low/high durations in virtual time were 301.1 ms BOOT, 312.2 ms PWR and 326.133 ms keyboard BOOT. Pause held 17.82 s for a 600 ms wall check, resume advanced to 18.42 s, reset increased firmware banner count 1 to 2, End session reported session ended. Upstream S3 hello booted in Edge. Native four-scenario rerun (Round 2D pwsh command) target/wavy/87f182c6-c064-4aa7-8544-472264c2fa58 passed unchanged. Next proposed round is 3B, pending separate authorization.
