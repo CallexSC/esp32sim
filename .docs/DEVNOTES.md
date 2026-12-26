@@ -251,14 +251,16 @@ $env:CARGO_PROFILE_RELEASE_LTO=$null
 cargo build --release --bin esp32sim
 if ($LASTEXITCODE) { throw 'Build failed' }
 $python="$HOME/AppData/Local/Python/pythoncore-3.14-64/python.exe"
-./tools/wavy-boot.ps1 -Package ../phosphor/CHRISTMASMAGIC/Christmas-GM-RC1.zip -Python $python | Tee-Object -Variable lines
+$lines = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/wavy-boot.ps1 -Package ../phosphor/CHRISTMASMAGIC/Christmas-GM-RC1.zip -Python $python
+if ($LASTEXITCODE -ne 0 -or $lines[0] -notmatch '^Artifacts ') { throw 'Boot harness failed' }
 $run = $lines[0] -replace '^Artifacts ', ''
-./target/release/esp32sim.exe --board waveshare-touch-lcd-3.49 --boot rom --rom web/wasm/fw/esp32s3_rev0_rom.elf --flash-image "$run/flash.bin" --console usb --max-seconds 10 --script tools/wavy-touch.txt --pwm 42 --pwm 8 --peek 0x60019014,5 --peek 0x600190b8,1 --peek 0x600190d0,1 --peek 0x6001f068,2 *> "$run/probe.log"
-if ($LASTEXITCODE) { throw 'Probe failed' }
-Select-String -Path "$run/probe.log" -Pattern '^60019|^6001f|^\[pwm\]'
+. ./tools/wavy-process.ps1
+Invoke-WavyProcess $run probe 'target/release/esp32sim.exe' @('--board','waveshare-touch-lcd-3.49','--boot','rom','--rom','web/wasm/fw/esp32s3_rev0_rom.elf','--flash-image',"$run/flash.bin",'--console','usb','--max-seconds','10','--script','tools/wavy-touch.txt','--pwm','42','--pwm','8','--peek','0x60019014,5','--peek','0x600190b8,1','--peek','0x600190d0,1','--peek','0x6001f068,2')
+Select-String -Path "$run/probe.stderr.log" -Pattern '^60019|^6001f|^\[pwm\]'
+$expected=Get-Content -Raw tools/wavy-rc1.json | ConvertFrom-Json
 foreach ($name in 'early','startup','plain','swipe') {
     $sha=(Get-FileHash "$run/$name.png").Hash
-    if (!(Select-String -SimpleMatch $sha .docs/DEVNOTES.md)) { throw "$name differs" }
+    if ($sha -ne $expected.screenshots.$name) { throw "$name differs" }
     "$name $sha"
     Select-String -Path "$run/$name.stderr.log" -Pattern '^\[pwm\]|^\[touch349\]' | ForEach-Object { $_.Line }
 }
@@ -332,9 +334,11 @@ if ($LASTEXITCODE) { throw 'Native build failed' }
 cargo build --release --target wasm32-unknown-unknown -p esp32sim-wasm --features jit-tests
 if ($LASTEXITCODE) { throw 'Wasm build failed' }
 $python="$HOME/AppData/Local/Python/pythoncore-3.14-64/python.exe"
-./tools/wavy-boot.ps1 -Package ../phosphor/CHRISTMASMAGIC/Christmas-GM-RC1.zip -Python $python | Tee-Object -Variable lines
+$lines = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/wavy-boot.ps1 -Package ../phosphor/CHRISTMASMAGIC/Christmas-GM-RC1.zip -Python $python
+if ($LASTEXITCODE -ne 0 -or $lines[0] -notmatch '^Artifacts ') { throw 'Boot harness failed' }
 $run=$lines[0] -replace '^Artifacts ',''
-./tools/wavy-persistence.ps1 -Flash "$run/flash.bin"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/wavy-persistence.ps1 -Flash "$run/flash.bin" -Python $python
+if ($LASTEXITCODE) { throw 'Persistence failed' }
 ~~~
 
 ### Round 2C â€” independent acceptance and review (2026-12-24)
@@ -359,26 +363,7 @@ Legacy LittleFS -84 appeared on set, resume and both negative controls, as expec
 
 The Round 2C script explicitly requires PowerShell 7. On the independent host, pwsh was unavailable through PATH. The script resets ErrorActionPreference to Stop, so changing the caller preference alone does not help. Native stderr redirection via `*>` raised NativeCommandError on the informational ROM-loaded message and interrupted the persistence harness and manual reproduction. This is a tooling failure, not evidence of an emulator regression. The same class of issue was addressed in Round 2A using Start-Process and separate streams.
 
-The following in-memory workaround completed all five scenarios without changing tracked files or rebuilding. Run from the repository root with `$run` pointing to the fresh acceptance directory from wavy-boot.ps1. Do not reuse incomplete persistence directories.
-
-~~~powershell
-$script = Get-Content .\tools\wavy-persistence.ps1 -Raw
-$old = '& ./target/release/esp32sim.exe @common --max-seconds $seconds --tft-png "$dir/$name.png" @extra *> $log'
-$new = @'
-$previousPreference = $ErrorActionPreference
-try {
-    $ErrorActionPreference = 'Continue'
-    & ./target/release/esp32sim.exe @common --max-seconds $seconds --tft-png "$dir/$name.png" @extra *> $log
-    $simExitCode = $LASTEXITCODE
-} finally {
-    $ErrorActionPreference = $previousPreference
-}
-if ($simExitCode -ne 0) { throw "$name failed, see $log" }
-'@
-if (-not $script.Contains($old)) { throw 'Expected invocation not found' }
-$script = $script.Replace($old, $new)
-& ([scriptblock]::Create($script)) -Flash "$run/flash.bin"
-~~~
+Historical workaround retired in Round 2D. See b064db62 for the original reproduction. Use the checked-in harness below with either PowerShell version.
 
 ### Round 2C review backlog (deferred)
 
@@ -394,3 +379,63 @@ The three deferred Round 2B findings remain open: R2B-F01 (explicit TIMG1 calibr
 No blocking failure observed within demonstrated acceptance coverage. Independent source-review findings are not claims of reproduced edge-case failures. Keep the 42-byte snapshot format, guest-controlled validation and generic board integration intact unless a demonstrated correction requires change. Retain the documented limitations: virtual time pauses between launches; no host wall-clock catch-up, snapshot checksum, combined flash/RTC transaction, concurrent writer coordination or in-flight I2C retention; persistence is native-only. Consider optional wall-clock catch-up for interactive use while retaining deterministic virtual-time mode for tests. Browser integration, SD storage, codec/audio, battery and motion work remain separate backlog items.
 
 Last reported five-hour allowance was 8% (25% user-reported start, 17 percentage points consumed, 2% mandatory reserve). Independent reproduction used local commands without further Codex implementation. Stop at this checkpoint pending the next explicitly authorized round.
+
+## Round 2D — native persistence safety and acceptance
+
+Start b064db62 after independent acceptance. Tests 871e03c8, PowerShell 60d4b8be, storage 623d130d, acceptance 12eb3a11, final executable sources 08ca6895. The following documentation commit closes the round.
+
+- R2C-F02. The old check missed an RTC hard link to a flash input (the original executable failed the distinct-file diagnostic test). No original-file corruption reproduced. Canonical existing names and Windows volume/index or Unix device/inode identify files. For absent names compare canonical parent and leaf, folding case and trailing spaces/dots on Windows. Reject unresolved links. Check RTC, flash file and flash output against each other, firmware and auxiliary files including ROMs, scripts, SD, traces and captures. Protect flash input from output aliases even without persistence. Exclusive temp creation prevents preflight or save from truncating or cleaning up a pre-existing temp. No multi-file transaction, concurrent path-change defense or general checker for arbitrary pairs of unrelated diagnostics. Local ordinary files are the tested scope.
+- R2C-F03. Synthetic S3 app loops in SRAM. Check new 42-byte PCF85063 state, restoration by identical virtual divider deltas, instruction limit, unmatched exit condition, timeout, malformed lengths/header and alias preservation before output. Translated blocks can overshoot an instruction limit, so compare two equal runs. Windows sandbox denied hard-link creation, then tests ran outside it. Unix link and SIGTERM tests were not run here. Windows has no handled signal save. No wall-clock catch-up or injected markers.
+- R2C-F01/F04. Shared Start-Process helper checks exit codes, retains separate streams and unique directories. Python checks complete flash digests, unchanged ranges outside NVS [0x9000,0xe000) and ffat [0xf10000,0xff0000), settings, guest witness, migration and RTC calendar/phase. The fixture pins actual Round 2C PNGs from b3428d3f-6c5f-47a4-bc2e-0c1ad5414f00 and d4da8832-ae10-48b0-a33b-aa74b217a661, including both negative controls. Manual semantic review remains necessary for any intentional baseline change.
+- R2B-F01/F02/F03. Both S3 TIMGs count 58,514 for 100 divided RC_FAST cycles. No timing change. Scenario-specific SHA-256 checks in tools/wavy-rc1.json replace document searches. The checked shell exit precedes path extraction and probes. Negative tests rejected Python as simulator (native code 2) and the startup baseline substituted for early.
+- Deferred power work requires firmware-independent activity counters for virtual CPU cycles, idle/sleep and power states, memory, display updates/bytes, active-low PWM, peripheral, audio and network activity. Host CPU usage cannot establish electrical consumption. Require physical calibration and a documented model before estimating mW, mAh or runtime. Other hardware limits and later rounds remain as above.
+
+### Reproduce Round 2D
+
+Use existing local ROMs, stable Rust 1.101.0, Python with Pillow and the two shells. Supply the actual pwsh.exe path when absent from PATH. Run in PowerShell 7 from the repository root. Create target/wavy/r2d for local logs. See the corrected Round 2B block for the optional probe after a successful harness.
+
+~~~powershell
+New-Item -ItemType Directory -Force target/tmp,target/wavy/r2d | Out-Null
+$env:TEMP=$env:TMP="$PWD/target/tmp"
+$env:ESP32SIM_ROM_DIR="$PWD/target/wavy/roms"
+$env:CARGO_TARGET_DIR="$PWD/target/wavy/native"
+$env:CARGO_PROFILE_RELEASE_LTO='false'
+cargo test --release --no-fail-fast -p esp-periph -p esp32s3 -p esp32 -p esp32sim -p esp-soc --lib -- ledc pwm timg use_xtal touch349 axs15231b pcf85063 rtc_file rtc_epoch flash:: --include-ignored --skip external_ *> target/wavy/r2d/lib.log
+if ($LASTEXITCODE) {throw 'lib'}
+cargo test --release --no-fail-fast -p esp32s3 -p esp32c3 -p esp32c6 --test pwm -- --include-ignored --skip external_ *> target/wavy/r2d/pwm.log
+if ($LASTEXITCODE) {throw 'pwm'}
+cargo test --release -p esp32sim --test rtc_file --test flash_file --no-fail-fast -- --include-ignored --skip external_ *> target/wavy/r2d/files3.log
+if ($LASTEXITCODE) {throw 'files'}
+$env:CARGO_TARGET_DIR=$env:CARGO_PROFILE_RELEASE_LTO=$null
+cargo clippy --workspace --all-targets -- -D warnings
+if ($LASTEXITCODE) {throw 'native lint'}
+cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-wasm --features jit-tests -- -D warnings
+if ($LASTEXITCODE) {throw 'wasm lint'}
+cargo build --release --bin esp32sim
+if ($LASTEXITCODE) {throw 'release'}
+node tools/check-evidence-privacy.mjs
+if ($LASTEXITCODE) {throw 'privacy'}
+$ErrorActionPreference='Stop'
+$python="$HOME/AppData/Local/Python/pythoncore-3.14-64/python.exe"
+$zip='../phosphor/CHRISTMASMAGIC/Christmas-GM-RC1.zip'
+$lines = & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File tools/wavy-boot.ps1 -Package $zip -Python $python
+if ($LASTEXITCODE -ne 0 -or $lines[0] -notmatch '^Artifacts ') { throw 'Boot harness failed' }
+$lines | Set-Content target/wavy/r2d/final-boot.log
+$run=$lines[0].Substring(10)
+foreach ($shell in 'powershell.exe','pwsh.exe') {
+    & $shell -NoProfile -ExecutionPolicy Bypass -File tools/wavy-persistence.ps1 -Flash "$run/flash.bin" -Python $python > "target/wavy/r2d/final-$shell.log"
+    if ($LASTEXITCODE) { throw "$shell persistence failed" }
+}
+& $python tools/test-wavy.py -v
+if ($LASTEXITCODE) {throw 'python'}
+~~~
+
+### Verification record
+
+Windows x64, Windows PowerShell 5.1.26100.9711 and pwsh 7.7.0. Under target/wavy/r2d, lib.log (69), pwm.log (12), files3.log (8 flash + 5 RTC including common helpers), python.log (8) passed. Local anonymous Windows junction to a real subdirectory with clock/CLOCK absent was rejected before creation. Windows file symlink creation needed unavailable administrator privileges. Both Clippy commands passed (existing unused esp32sim-wasm-jit manifest warning). Privacy scan passed 2550 evidence files including 22 gzip. Reviewed the diff from b064db62. No full workspace CI, no UDP investigation. Earlier local failures in before.log and files.log include sandbox hard-link denial, a mismatched phase-test budget, a missing flag in an error and a --pcap prerequisite. Fixed the tests and restored flag context without changing existing assertions.
+
+Windows PowerShell 5.1 four-run evidence under target/wavy/70a08974-8583-4810-aa6f-4c599c13dea2, persistence/7554254a-d37c-43c6-80a1-903b17593038 (5.1) and persistence/741a1fbf-1836-4cef-a2a3-ef4835662900 (7) passed before the additional flash-input protection. Inspected resume.png (12 HOUR) and again.png (RTC). The final release rebuild encountered a Windows file lock while acceptance was active, then retried after exit.
+
+Final native release SHA-256 080CCE038C41E03658F2379318AEE77BC27F595DB76CAA0A8812169E6D53CE0D (retry.log). PowerShell 7 four-run harness target/wavy/cbb2d0cb-5b13-4da8-87de-0829863185ef passed before probe. Unchanged RC1 version, package and flash, four exact PNGs, v2 te=18, 8,388,608 bytes PSRAM on longer boots, 480 startup transfers, 0/9 plain/swipe contacts, swipe 119764542 + 251096310 instructions. Probe TIMG0 result 00724900, timer 000015e8, GPIO42 50000.000 Hz at 21.09% high and no supported GPIO8 PWM.
+
+Both final five-run sequences passed under target/wavy/persistence/6e6dc082-7be7-49f8-9d2a-d51f400116c3 (5.1) and 1d24cafd-ffc4-4f22-a7c2-1271885d194c (7). Same Round 2C set, resume and final hashes, outside regions unchanged, h24=0, migration done on resume, no third-boot mount error, RTC 12:01:02 / :12 / :22 and isolated RTC :07. Guest valid 0/1/1/0/0. Visual hashes match individually. Offline negative checks on disposable copies rejected one-bit changes to set.bin at 0xe000, resume.bin at 0x9010 and battery.rtc at byte 28.
