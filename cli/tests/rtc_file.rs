@@ -75,6 +75,7 @@ fn persistence_conflicts_precede_any_output() {
         ("--rtc-file", "--flash-image", "alias"), ("--rtc-file", "--flash-file", "sub/../original"),
         ("--rtc-file", "--flash-out", file.to_str().unwrap()), ("--rtc-file", "--tft-png", "./original"),
         ("--rtc-file", "--regtrace", "alias"), ("--flash-out", "--flash-image", "alias"),
+        ("--flash-image", "--regtrace", "alias"),
         ("--flash-file", "--flash-out", "alias"), ("--flash-file", "--wav", "alias"),
     ] {
         assert!(run(&d, &[flag, "original", other, path, "--buslog", "unused"], 2).contains("separate"));

@@ -65,7 +65,18 @@ pub(super) fn check_input(o: &Opts, path: &Path) {
     }
 }
 
+pub(super) fn check_output(o: &Opts, path: &str) {
+    check_input(o, Path::new(path));
+    if let Some(image) = &o.flash_image {
+        if same_target(image, path) { usage_error(&format!("use separate files for --flash-image and {path}")); }
+    }
+}
+
 pub(super) fn check(o: &Opts) {
+    for p in [&o.pcap, &o.wav, &o.tft_png, &o.gram_png, &o.vcd, &o.buslog, &o.regstat, &o.regtrace]
+        .into_iter().flatten() { check_output(o, p); }
+    if let Some(Some(p)) = &o.coverage { check_output(o, p); }
+    if let Some((p, true)) = &o.sd { check_output(o, p); }
     let files = outputs(o);
     if files.iter().all(Option::is_none) { return; }
     for (i, path) in files.iter().enumerate() {
@@ -84,10 +95,8 @@ pub(super) fn check(o: &Opts) {
     let check = |p: &str| check_input(o, Path::new(p));
     if let Some(p) = &o.rom { check_input(o, p); }
     for p in [&o.flash_image, &o.bootloader, &o.ptable, &o.app, &o.efuse_regs, &o.regs_init,
-              &o.usb_host, &o.script, &o.cam_image, &o.pcap, &o.wav, &o.tft_png, &o.gram_png,
-              &o.vcd, &o.buslog, &o.regstat, &o.regtrace].into_iter().flatten().chain(&o.elfs) { check(p); }
-    if let Some(Some(p)) = &o.coverage { check(p); }
-    if let Some((p, _)) = &o.sd { check(p); }
+              &o.usb_host, &o.script, &o.cam_image].into_iter().flatten().chain(&o.elfs) { check(p); }
+    if let Some((p, false)) = &o.sd { check(p); }
     if let Some(p) = o.cam_stream.as_deref().filter(|p| *p != "-") { check(p); }
     for spec in &o.flash_at { if let Some((_, p)) = spec.split_once('=') { check(p); } }
     for spec in &o.mic_wav { check(spec.strip_prefix("0:").or_else(|| spec.strip_prefix("1:")).unwrap_or(spec)); }

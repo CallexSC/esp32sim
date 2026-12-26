@@ -543,7 +543,8 @@ fn run_cosim(o: &Opts) {
     if let Some(rom) = spec.rom.as_ref().map(PathBuf::from).or_else(|| find_rom(<esp32c6::C6 as Soc>::ROM_ELF)) {
         storage::check_input(o, &rom);
     }
-    for p in [&spec.bootloader, &spec.ptable, &spec.app, &spec.console].into_iter().flatten()
+    if let Some(p) = &spec.console { storage::check_output(o, p); }
+    for p in [&spec.bootloader, &spec.ptable, &spec.app].into_iter().flatten()
         .chain(&spec.elfs).chain(spec.otadata.iter().map(|x| &x.0)) { storage::check_input(o, p.as_ref()); }
     if p4_rev3(o) { run_cosim_on::<esp32p4::RevGe3>(o, &spec) } else { run_cosim_on::<esp32p4::RevLt3>(o, &spec) }
 }
