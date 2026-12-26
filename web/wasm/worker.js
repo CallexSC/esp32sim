@@ -52,8 +52,10 @@ function drain() {
   }
 }
 
+let paused = false, parked = false;
 function loop() {
   if (!running) return;
+  if (paused) { parked = true; return; }
   const now = performance.now();
   let cur = wasm.esp32sim_cycles(emu);
   let target = (now - t0) / 1000 * CPU_HZ;
@@ -135,7 +137,7 @@ onmessage = async (ev) => {
     }
     if (m.op === 'init') { bleVirtual = bleLink = false; frameAck = m.frameAck === true; traceEnabled = !!m.touchTrace; const r = await WebAssembly.instantiate(m.wasm, imports); wasm = r.instance.exports;  postMessage({ ready: true }); }
     else if (m.op === 'create') {
-      running = false;
+      running = paused = parked = false;
       // Keep credits for already posted frames until their ACKs arrive, but never send
       // a retained frame from the emulator being replaced.
       pendingFrame = null;
@@ -213,7 +215,21 @@ onmessage = async (ev) => {
     else if (m.op === 'net-load') { const rc = withBytes(new Uint8Array(m.data), (p, n) => wasm.esp32sim_net_load(net, m.node, m.kind, p, n)); postMessage({ loaded: 'n' + m.node + ':' + m.kind, ok: rc === 0 }); }
     else if (m.op === 'net-stub') { if (withBytes(enc.encode(m.spec), (p, n) => wasm.esp32sim_net_stub_spec(net, m.node, p, n)) !== 0) setupError ||= 'invalid stub for node ' + m.node + ': ' + m.spec; }
     else if (m.op === 'net-start') { if (setupError) throw new Error(setupError); const rc = wasm.esp32sim_net_boot(net); if (rc === 0) { running = true; netT0 = performance.now(); netLoop(); } postMessage({ started: rc === 0 }); }
+    else if (m.op === 'pause' && running && emu) {
+      paused = m.value;
+      if (!paused) {
+        t0 = performance.now() - wasm.esp32sim_cycles(emu) / CPU_HZ * 1000;
+        if (parked) { parked = false; loop(); }
+      }
+      postMessage({ paused });
+    }
     else if (m.op === 'stop') { running = false; postMessage({ stopped: 0 }); }
+    else if (m.op === 'end') {
+      running = false;
+      pendingFrame = null;
+      if (emu) { wasm.esp32sim_delete(emu); emu = 0; }
+      postMessage({ stopped: 0, ended: true });
+    }
     else if (m.op === 'text') {
       if (traceEnabled && m.touchTrace) {
         postMessage({ touchTrace: { stage: 'worker-receive', ...m.touchTrace, atMs: traceNow(), cycles: wasm.esp32sim_cycles(emu) } });

@@ -23,6 +23,7 @@
   const BOARD = {
     'waveshare-lcd4b': { soc: 'ESP32-S3 rev 0', cpu: '2× Xtensa LX7 @ 240 MHz', board: 'Waveshare Touch-LCD-4B', peripherals: 'ST7701S 480×480 RGB · GT911 touch · I²S audio' },
     'waveshare-amoled18-v2': { soc: 'ESP32-S3 rev 0', cpu: '2× Xtensa LX7 @ 240 MHz', board: 'Waveshare AMOLED-1.8 V2', peripherals: 'CO5300 368×448 QSPI · CST820 touch' },
+    'waveshare-touch-lcd-3.49': { soc: 'ESP32-S3', cpu: '2× Xtensa LX7 @ 240 MHz', board: 'Waveshare Touch LCD 3.49 Rev1.1', peripherals: 'AXS15231B 640×172 QSPI · single touch · PCF85063 RTC · QMI8658' },
     'waveshare-amoled175': { soc: 'ESP32-S3 rev 0', cpu: '2× Xtensa LX7 @ 240 MHz', board: 'Waveshare AMOLED-1.75', peripherals: 'CO5300 466×466 QSPI · CST9217 touch (two contacts) · AXP2101 (battery, USB power, PWR key)' },
     stopwatch: { soc: 'ESP32-S3 rev 0', cpu: '2× Xtensa LX7 @ 240 MHz', board: 'M5Stack StopWatch', peripherals: 'CO5300 468×466 QSPI · CST820 touch · M5PM1 · M5IOE1' },
     'cardputer-adv': { soc: 'ESP32-S3 rev 0', cpu: '2× Xtensa LX7 @ 240 MHz', board: 'M5Stack Cardputer ADV', peripherals: 'ST7789V2 240×135 · TCA8418 keyboard · ES8311 audio · BMI270 IMU' },
@@ -76,6 +77,7 @@
   let liveBoard = null, renderMachine = null;
   // The same run on the command line: the manifest's files, so the demo reproduces from a checkout.
   function cliCommand(fw, manifest, boardName) {
+    if (!manifest && boardName === 'waveshare-touch-lcd-3.49') return 'esp32sim --board waveshare-touch-lcd-3.49 --boot rom --flash-image flash.bin --console usb';
     if (!manifest) return 'esp32sim --board ' + boardName + ' --boot rom --bootloader build/bootloader/bootloader.bin \\\n  --ptable build/partition_table/partition-table.bin --app build/app.bin --max-seconds 5';
     const chip = CHIP[boardName]; const f = manifest.files || {};
     const parts = ['esp32sim' + (chip ? ' --chip ' + chip : ''), '--boot rom'];
@@ -314,7 +316,7 @@
     restart.type = 'button';
     // In the browser build the machine lives in this page, so a reload is a restart. A native run
     // is another process: ask it to reset, as the board's button would.
-    restart.onclick = () => { if (!wasmMode && typeof send === 'function') send({ t: 'reset' }); else location.reload(); };
+    restart.onclick = () => { if (document.querySelector('#lcdpanel.wavy')) document.getElementById('wavyReset').click(); else if (!wasmMode && typeof send === 'function') send({ t: 'reset' }); else location.reload(); };
     header.append(restart);
     const theme = make('button', 'wb-button wb-theme');
     theme.type = 'button';

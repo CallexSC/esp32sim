@@ -41,8 +41,18 @@
     if (m.ready) { ready = true; setStatus(failure || 'wasm loaded — choose firmware'); flush(); }
     if (m.created !== undefined) { const r = pending.get('created'); pending.delete('created'); r && r(m.created); }
     if (m.loaded !== undefined) { const r = pending.get('load' + m.loaded); pending.delete('load' + m.loaded); r && r(m.ok); }
+    if (m.paused !== undefined) {
+      document.getElementById('lcdpanel').classList.toggle('paused', m.paused);
+      document.getElementById('wavyPause').textContent = m.paused ? 'Resume' : 'Pause';
+      setStatus(m.paused ? 'paused' : 'running in WebAssembly');
+    }
     if (m.started !== undefined) { started = m.started; setStatus(started ? 'running in WebAssembly' : 'boot failed: ' + (m.error || 'see console')); }
-    if (m.stopped !== undefined) { started = false; setStatus('stopped: code ' + m.stopped); }
+    if (m.stopped !== undefined) {
+      started = false;
+      window.dispatchEvent(new Event('esp32sim-stopped'));
+      setStatus(m.ended ? 'session ended' : 'stopped: code ' + m.stopped);
+      if (m.ended) window.Workbench?.openConfiguration?.();
+    }
     if (m.netText) { onmessage && onmessage(JSON.stringify({ t: 'serial', src: 'node' + m.netText.node, data: m.netText.data })); }
     if (m.netStat) { onmessage && onmessage(JSON.stringify({ t: 'net', ...m.netStat })); }
     if (m.pace) { const el = document.getElementById('pace'); if (el) el.textContent = `${(m.pace.mips || 0).toFixed(1)} Minsn/s` + (m.pace.speed == null ? '' : m.pace.speed < 0.95 ? ` · ⚠ ${Math.floor(m.pace.speed * 100)}% of real time` : ' · real time'); }
@@ -52,6 +62,7 @@
   const ask = (key, msg, transfer) => new Promise((res) => { pending.set(key, res); post(msg, transfer); });
 
   window.EmuLink = {
+    pause(value) { if (started) post({ op: 'pause', value }); },
     connect(handler, status) {
       // the status line is in the header, behind the configuration dialog: mirror it into the dialog too
       onmessage = handler; setStatus = (s) => { status(s); const el = document.getElementById('fw_status'); if (el) el.textContent = s; }; if (failure) setStatus(failure);
@@ -77,7 +88,7 @@
     <div class="row"><b>WebAssembly build</b><span class="note">everything runs in this tab — nothing is uploaded; firmware is read from your disk</span><span id="pace" class="note"></span></div>
     <div class="row" id="fw_demos" style="display:none"><span>Demos:</span></div>
     <div class="row">
-      <label>board <select id="fw_board"><option>waveshare-lcd4b</option><option>waveshare-amoled18-v2</option><option>waveshare-amoled175</option><option>stopwatch</option><option value="cardputer-adv">Cardputer ADV</option><option>atech14</option><option>waveshare-cam</option><option>none</option><option>esp32</option><option>wroom32</option><option>ttgo-tdisplay</option><option>cyd</option><option>ulanzi-tc001</option><option>ai-thinker-cam</option><option>esp32c3</option><option>esp32c6</option><option>waveshare-c6-lcd147</option><option>xiao-esp32c6</option><option>esp32p4</option><option>esp32p4-rev3</option><option>waveshare-p4-lcd35</option><option>esp32s31</option><option>mosaico</option></select></label>
+      <label>board <select id="fw_board"><option>waveshare-lcd4b</option><option>waveshare-amoled18-v2</option><option>waveshare-amoled175</option><option value="waveshare-touch-lcd-3.49">Waveshare Touch LCD 3.49 · Rev1.1</option><option>stopwatch</option><option value="cardputer-adv">Cardputer ADV</option><option>atech14</option><option>waveshare-cam</option><option>none</option><option>esp32</option><option>wroom32</option><option>ttgo-tdisplay</option><option>cyd</option><option>ulanzi-tc001</option><option>ai-thinker-cam</option><option>esp32c3</option><option>esp32c6</option><option>waveshare-c6-lcd147</option><option>xiao-esp32c6</option><option>esp32p4</option><option>esp32p4-rev3</option><option>waveshare-p4-lcd35</option><option>esp32s31</option><option>mosaico</option></select></label>
       <label>flash MB <input id="fw_flash" type="number" value="16" min="1" max="32" style="width:52px"></label>
       <label>PSRAM MB <input id="fw_psram" type="number" value="8" min="0" max="32" style="width:52px"></label>
       <label>WiFi <input id="fw_wifi" placeholder="ssid=…,psk=…; another AP (optional)" style="width:190px" title="a virtual access point, ssid=NAME,psk=PASS,chan=N; separate several with ;"></label>
@@ -86,23 +97,33 @@
     </div>
     <div class="row">
       <label>ROM ELF <input type="file" id="fw_rom"></label><span class="note" id="fw_romnote">optional: this site's copy of the chip's mask ROM is used when empty</span>
+      <label style="display:none">Assembled flash · 16 MiB<input type="file" id="fw_image" accept=".bin"></label>
       <label>bootloader.bin <input type="file" id="fw_bootloader"></label>
       <label>partition-table.bin <input type="file" id="fw_ptable"></label>
       <label>app.bin <input type="file" id="fw_app"></label>
       <label>app.elf (symbols) <input type="file" id="fw_elf"></label>
       <label>script <input type="file" id="fw_script"></label>
-      <button class="go" id="fw_go">▶ Boot</button><span class="note" id="fw_status"></span>
+      <button class="go" id="fw_go">▶ Boot</button><span class="note" id="fw_status" role="status"></span>
     </div>
-    <div class="row note">Your build's three images are in its build directory: <code>bootloader/bootloader.bin</code>, <code>partition_table/partition-table.bin</code> and the app. Booting again replaces the running machine; the files stay chosen. <a href="https://github.com/mikroverk/esp32sim/blob/main/docs/quick-start.md" target="_blank">Quick start ↗</a></div>`;
+    <div id="fw_image_help" style="display:none" class="note">Select a trusted 16 MiB ESP32-S3 flash image with the bootloader at offset zero. Assemble packages locally with tools/wavy-flash.py. Boot replaces the session and discards unsaved changes.</div>
+    <div id="fw_parts_help" class="row note">Your build's three images are in its build directory: <code>bootloader/bootloader.bin</code>, <code>partition_table/partition-table.bin</code> and the app. Booting again replaces the running machine; the files stay chosen. <a href="https://github.com/mikroverk/esp32sim/blob/main/docs/quick-start.md" target="_blank">Quick start ↗</a></div>`;
   document.body.insertBefore(panel, document.querySelector('main'));
   const $ = (id) => document.getElementById(id);
   // The memory the demos use for each board (the CLI's defaults: S3 8 / 2, P4 16 / 0, S31 2 / 0, the others 4 / 0);
   // picking a board sets them, the visitor can still change them. The S31's PSRAM is the board's (the
   // Mosaico's 16 MB in package), whatever the form says.
-  const MEMORY = { 'waveshare-lcd4b': [16, 8], 'waveshare-amoled18-v2': [16, 8], 'waveshare-amoled175': [16, 8], 'waveshare-cam': [16, 8], stopwatch: [16, 8], 'cardputer-adv': [8, 0], atech14: [8, 2], none: [8, 2],
+  const MEMORY = { 'waveshare-touch-lcd-3.49': [16, 8], 'waveshare-lcd4b': [16, 8], 'waveshare-amoled18-v2': [16, 8], 'waveshare-amoled175': [16, 8], 'waveshare-cam': [16, 8], stopwatch: [16, 8], 'cardputer-adv': [8, 0], atech14: [8, 2], none: [8, 2],
     esp32: [4, 0], wroom32: [4, 0], 'ttgo-tdisplay': [4, 0], cyd: [4, 0], 'ulanzi-tc001': [4, 0], 'ai-thinker-cam': [4, 0], esp32c3: [4, 0], esp32c6: [4, 0], 'waveshare-c6-lcd147': [4, 0], 'xiao-esp32c6': [4, 0],
     esp32p4: [16, 0], 'esp32p4-rev3': [16, 0], 'waveshare-p4-lcd35': [16, 32], esp32s31: [2, 0], mosaico: [16, 16] };
-  $('fw_board').onchange = () => { const m = MEMORY[$('fw_board').value]; if (m) { $('fw_flash').value = m[0]; $('fw_psram').value = m[1]; } };
+  const wavy = 'waveshare-touch-lcd-3.49';
+  $('fw_board').onchange = () => {
+    const board = $('fw_board').value, m = MEMORY[board], whole = board === wavy;
+    if (m) { $('fw_flash').value = m[0]; $('fw_psram').value = m[1]; }
+    for (const id of ['flash', 'psram']) $('fw_' + id).disabled = whole;
+    for (const id of ['bootloader', 'ptable', 'app', 'appdirect', 'stubs', 'wifi']) $('fw_' + id).parentElement.style.display = whole ? 'none' : '';
+    $('fw_image').parentElement.style.display = $('fw_image_help').style.display = whole ? '' : 'none';
+    $('fw_parts_help').style.display = whole ? 'none' : '';
+  };
   // The mask ROM the site hosts for the chip a board name implies (the files tools/fetch-demo-assets.sh
   // puts in wasm/fw/): used when the visitor picks no ROM ELF of their own.
   const romFor = (board) => board === 'esp32c3' ? 'esp32c3_rev3_rom.elf' : board === 'esp32p4' ? 'esp32p4_rev0_rom.elf' : board === 'esp32p4-rev3' || board === 'waveshare-p4-lcd35' ? 'esp32p4_rev300_rom.elf'
@@ -115,6 +136,11 @@
     const split = spec.indexOf('='), name = split < 0 ? spec : spec.slice(0, split);
     return (symbols[name] || name) + (split < 0 ? '' : spec.slice(split));
   }
+  window.EmuLink.end = () => {
+    if (!started) return;
+    replaceBoard({});
+    post({ op: 'end' });
+  };
   function replaceBoard(cfg) {
     // Release input against the old machine before the worker replaces it.
     window.dispatchEvent(new Event('esp32sim-board-replacing'));
@@ -170,19 +196,38 @@
   }
 
   $('fw_go').onclick = async () => {
-    const files = [];
-    for (const k of ['rom', 'bootloader', 'ptable', 'app', 'elf', 'script']) { const f = $('fw_' + k).files[0]; if (f) files.push([k, await readFile(f)]); }
-    if (!files.some((x) => x[0] === 'app')) { setStatus('an app.bin is required'); return; }
-    const board = $('fw_board').value;
-    if (!$('fw_appdirect').checked && !files.some((x) => x[0] === 'rom')) {
+    $('fw_go').disabled = true;
+    try { await bootLocal(); }
+    catch (e) { setStatus('Cannot open firmware: ' + (e.message || 'check file access')); }
+    finally { $('fw_go').disabled = false; }
+  };
+  async function bootLocal() {
+    const board = $('fw_board').value, whole = board === wavy, files = [];
+    const direct = !whole && $('fw_appdirect').checked;
+    if (whole) {
+      const file = $('fw_image').files[0];
+      if (!file || file.size !== 16 * 1024 * 1024) return setStatus('Choose an assembled 16 MiB flash .bin (16,777,216 bytes).');
+      const data = await readFile(file), header = new Uint8Array(data, 0, 24);
+      // ESP-IDF 5.5.5 esp_app_format.h: esp_image_header_t, ESP_CHIP_ID_ESP32S3.
+      if (header[0] !== 0xe9 || !header[1] || header[1] > 16 || header[12] !== 9 || header[13] !== 0)
+        return setStatus('Expected an ESP32-S3 bootloader at offset zero. Check the assembled flash image.');
+      files.push(['flash', data]);
+    }
+    for (const k of whole ? ['rom', 'elf', 'script'] : ['rom', 'bootloader', 'ptable', 'app', 'elf', 'script']) {
+      const f = $('fw_' + k).files[0]; if (f) files.push([k, await readFile(f)]);
+    }
+    if (!whole && !files.some((x) => x[0] === 'app')) { setStatus('an app.bin is required'); return; }
+    if (!direct && !files.some((x) => x[0] === 'rom')) {
       const u = romFor(board);
       setStatus(`fetching the mask ROM (${u})…`);
       const r = await fetch(`wasm/fw/${u}`).catch(() => null);
-      if (!r || !r.ok) { setStatus(missing(u, r ? r.status : 'unreachable') + ' — pick the ROM ELF file instead, or tick "boot app directly"'); return; }
+      if (!r || !r.ok) { setStatus(missing(u, r ? r.status : 'unreachable') + (whole ? ' — choose the S3 ROM ELF' : ' — pick the ROM ELF file instead, or tick "boot app directly"')); return; }
       files.unshift(['rom', await r.arrayBuffer()]);
     }
-    boot({ board, flash_mb: +$('fw_flash').value, psram_mb: +$('fw_psram').value, wifi: $('fw_wifi').value.split(';').map((x) => x.trim()).filter(Boolean).join('\n'), stubs: $('fw_stubs').value.split(/[ ,]+/).filter(Boolean), appDirect: $('fw_appdirect').checked }, files);
-  };
+    if ($('fw_board').value !== board) return setStatus('Board changed. Choose Boot again.');
+    if (whole) return boot({ board, flash_mb: 16, psram_mb: 8, console: 'usb' }, files);
+    await boot({ board, flash_mb: +$('fw_flash').value, psram_mb: +$('fw_psram').value, wifi: $('fw_wifi').value.split(';').map((x) => x.trim()).filter(Boolean).join('\n'), stubs: $('fw_stubs').value.split(/[ ,]+/).filter(Boolean), appDirect: direct }, files);
+  }
   fetch('wasm/fw/demos.json', { cache: 'no-cache' }).then((r) => r.ok ? r.json() : []).then((demos) => {
     const row = $('fw_demos'); if (!demos.length) return; row.style.display = '';
     let parent = '';

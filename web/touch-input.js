@@ -30,6 +30,7 @@ window.installTouchInput = function (canvas, send, { intervalMs = 40, trace = nu
   };
   const publish = (slot, point, down) => {
     slot.last = performance.now();
+    slot.point = point;
     const timing = trace ? { ...point, down: down ? 1 : 0, sentMs: now() } : undefined;
     if (timing) trace({ stage: 'page-send', ...timing });
     const message = { t: 'touch', x: point.x, y: point.y, down: down ? 1 : 0 };
@@ -65,11 +66,14 @@ window.installTouchInput = function (canvas, send, { intervalMs = 40, trace = nu
     const slot = held(e);
     if (!slot) return;
     flush(slot);
-    publish(slot, sample(e), false);
+    publish(slot, e.type === 'cancel' ? slot.point : sample(e), false);
     slot.pointer = null;
     slot.mirror = false;
   };
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
   canvas.addEventListener('lostpointercapture', release);
+  return () => {
+    for (const slot of slots) if (slot.pointer !== null) release({ pointerId: slot.pointer, type: 'cancel' });
+  };
 };

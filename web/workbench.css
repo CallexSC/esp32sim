@@ -332,3 +332,11 @@ body.workbench #fwpanel .go { min-height: 38px; padding: 0 16px; color: var(--wb
 @media (prefers-reduced-motion: reduce) {
   body.workbench *, body.workbench *::before, body.workbench *::after { scroll-behavior: auto !important; transition: none !important; }
 }
+
+/* Keep the bezel outside the rectangle used to translate pointer coordinates. */
+#lcdpanel.wavy .lslot { min-width: 0; width: 100%; }
+#lcdpanel.wavy #lcd { border: 0; border-radius: 0 !important; height: auto !important; max-width: 100%; max-height: none; box-shadow: 0 0 0 6px var(--wb-bezel, #222); }
+#wavyKeys { margin-top: 20px; flex-wrap: wrap; }
+#wavyKeys [data-key] { touch-action: none; user-select: none; min-width: 76px; }
+#wavyKeys [data-key].down { background: var(--wb-accent, #cce); color: var(--wb-accent-ink, #111); }
+#lcdpanel.wavy.paused #lcd, #lcdpanel.wavy.paused [data-key] { pointer-events: none; }

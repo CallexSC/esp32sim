@@ -122,6 +122,14 @@
       <div class="row" id="mosaicobuttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="7">AI button (GPIO 7)</span><span class="boardbtn" data-pin="61">Boot key (GPIO 61)</span><span class="st">click = single press, hold = long press</span><span class="led" id="mosaicomotor" title="vibration motor (GPIO 8)"></span><span class="st">vibration motor</span></div>
       <div class="row" id="tdbuttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="0">left (GPIO 0)</span><span class="boardbtn" data-pin="35">right (GPIO 35)</span><span class="st">the board's two buttons</span></div>
       <div class="row" id="tc001buttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="26">left (GPIO 26)</span><span class="boardbtn" data-pin="27">select (GPIO 27)</span><span class="boardbtn" data-pin="14">right (GPIO 14)</span><span class="st">the clock's three buttons</span></div>
+      <div class="row" id="wavyKeys" style="display:none">
+        <button class="wb-button" data-key="boot" title="Hold BOOT · GPIO0">BOOT</button>
+        <button class="wb-button" data-key="pwr" title="Hold the guest power key · GPIO16">PWR</button>
+        <span style="flex:1"></span>
+        <button class="wb-button" id="wavyPause">Pause</button>
+        <button class="wb-button" id="wavyReset" title="Reset through ROM with the current flash">Reset device</button>
+        <button class="wb-button" id="wavyStop" title="Discard this machine and its unsaved state">End session</button>
+      </div>
       <div class="row" id="amoled175buttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="0">BOOT (GPIO 0)</span><span class="boardbtn" data-power="key">PWR</span><label class="st"><input type="checkbox" id="amoled175usb"> USB power</label><label class="st"><input type="checkbox" id="amoled175bat" checked> battery</label><label class="st"><input type="number" id="amoled175mv" value="3900" min="0" max="8191" style="width:5em"> mV</label><label class="st"><input type="number" id="amoled175pct" value="60" min="0" max="100" style="width:4em"> %</label></div>
       <div class="row" id="stopwatchbuttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="2">A (GPIO 2)</span><span class="boardbtn" data-pin="1">B (GPIO 1)</span></div>
     </div>
@@ -442,6 +450,17 @@ function handleMessage(data) {
     if (m.t === 'board' && m.name === 'waveshare-amoled175') { document.querySelector('h1').textContent = 'ESP32‑S3 emulator, Waveshare ESP32‑S3‑Touch‑AMOLED‑1.75'; $('#lcdstat').textContent = 'CO5300 466×466 over QSPI, CST9217 touch (two contacts), click to tap, Alt‑drag to pinch'; const lcd = $('#lcd'); lcd.style.width = '466px'; lcd.style.height = '466px'; $('#lcdpanel').style.display = ''; syncTitle(); }
     if (m.t === 'board' && m.name === 'waveshare-amoled18-v2') { document.querySelector('h1').textContent = 'ESP32‑S3 emulator, Waveshare ESP32‑S3‑Touch‑AMOLED‑1.8 V2'; $('#lcdstat').textContent = 'CO5300 368×448 over QSPI, click or drag to touch'; const lcd = $('#lcd'); const quarter = lcdRotation === 90 || lcdRotation === 270; lcd.style.width = (quarter ? 448 : 368) + 'px'; lcd.style.height = (quarter ? 368 : 448) + 'px'; $('#lcdpanel').style.display = ''; syncTitle(); }
     if (m.t === 'board') {
+      const wavy = m.name === 'waveshare-touch-lcd-3.49';
+      $('#lcdpanel').classList.toggle('wavy', wavy);
+      $('#wavyKeys').style.display = wavy ? '' : 'none';
+      if (wavy) {
+        document.querySelector('h1').textContent = 'Waveshare Touch LCD 3.49 · Rev1.1';
+        $('#lcdstat').textContent = 'AXS15231B · 640 × 172 · Tap or drag';
+        $('#lcdpanel').style.display = $('#lcd').style.display = '';
+        $('#wavyPause').style.display = $('#wavyStop').style.display = window.EmuLink ? '' : 'none';
+        $('#wavyPause').textContent = 'Pause';
+        syncTitle();
+      }
       $('#amoled175buttons').style.display = m.name === 'waveshare-amoled175' ? '' : 'none';
       $('#stopwatchbuttons').style.display = m.name === 'stopwatch' ? '' : 'none';
       $('#lcd').classList.toggle('round', m.name === 'mosaico' || m.name === 'waveshare-amoled175');   // round AMOLED panels
@@ -499,6 +518,47 @@ function connect() {
   link = { send: (d) => { if (ws.readyState === 1) ws.send(d); } };
 }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { document.querySelectorAll('.tabs button').forEach(x => x.classList.remove('on')); b.classList.add('on'); view = b.dataset.src; $('#send').textContent = keySrc() === 'uart0' ? 'send to UART0' : 'send to USB‑CDC'; showTerm(view === 'term'); render(); });
+// Keep a held key down until its own pointer or keyboard activation ends.
+const wavyReleases = [];
+for (const el of document.querySelectorAll('#wavyKeys [data-key]')) {
+  let owner = null;
+  const change = down => {
+    el.classList.toggle('down', down);
+    send(el.dataset.key === 'boot' ? {t:'btn', pin:0, v:+down} : {t:'power', input:'key ' + (+down)});
+  };
+  const press = id => { if (owner === null && !$('#lcdpanel').classList.contains('paused')) { owner = id; change(true); } };
+  const release = id => { if (owner !== null && owner === id) { owner = null; change(false); } };
+  const clear = () => release(owner);
+  wavyReleases.push(clear);
+  el.onpointerdown = e => { if (e.button === 0) press(e.pointerId); };
+  el.onpointerup = el.onpointerleave = el.onpointercancel = el.onlostpointercapture = e => release(e.pointerId);
+  el.onpointermove = e => {
+    const r = el.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom) release(e.pointerId);
+  };
+  el.onkeydown = e => { if ([' ', 'Enter'].includes(e.key)) { e.preventDefault(); if (!e.repeat) press(e.key); } };
+  el.onkeyup = e => release(e.key);
+  el.onblur = clear;
+}
+function releaseWavy() { wavyReleases.forEach(clear => clear()); cancelPanelTouch(); }
+function leaveWavy() {
+  if (!$('#lcdpanel').classList.contains('wavy')) return;
+  releaseWavy();
+  $('#lcdpanel').classList.remove('wavy', 'paused');
+  $('#wavyKeys').style.display = $('#lcdpanel').style.display = 'none';
+  $('#lcdstat').textContent = defaultLcdCaption;
+  lcdRaw.width = $('#lcd').width = 0;
+}
+window.addEventListener('esp32sim-board-replacing', leaveWavy);
+window.addEventListener('esp32sim-stopped', leaveWavy);
+window.addEventListener('blur', () => { if ($('#lcdpanel').classList.contains('wavy')) releaseWavy(); });
+$('#wavyPause').onclick = () => { releaseWavy(); window.EmuLink.pause(!$('#lcdpanel').classList.contains('paused')); };
+$('#wavyReset').onclick = () => {
+  releaseWavy();
+  if ($('#lcdpanel').classList.contains('paused')) window.EmuLink.pause(false);
+  send({t:'reset'});
+};
+$('#wavyStop').onclick = () => window.EmuLink.end();
 // AMOLED 1.75: USB power and the battery, as the words of the script's `power`. The fields show
 // what this tab last sent (the board's defaults at first), not the chip's state.
 const powerNumber = (id, max) => Math.min(max, Math.max(0, Math.round(+$(id).value) || 0));
@@ -542,7 +602,13 @@ window.recordTouchTrace = (entry) => {
   if (touchTrace.length >= 2048) touchTrace.shift();
   touchTrace.push(entry);
 };
-installTouchInput($('#lcd'), linkSend, { intervalMs: +(new URLSearchParams(location.search).get('touchms') ?? 8), trace: touchTrace ? window.recordTouchTrace : null, rotation: () => lcdRotation, contacts: () => boardName === 'waveshare-amoled175' ? 2 : 1 });
+// End a captured Wavy drag at the panel edge even on touch devices.
+$('#lcd').addEventListener('pointermove', e => {
+  if (!$('#lcdpanel').classList.contains('wavy') || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom) cancelPanelTouch();
+});
+const cancelPanelTouch = installTouchInput($('#lcd'), linkSend, { intervalMs: +(new URLSearchParams(location.search).get('touchms') ?? 8), trace: touchTrace ? window.recordTouchTrace : null, rotation: () => lcdRotation, contacts: () => boardName === 'waveshare-amoled175' ? 2 : 1 });
 $('#lcdrot').onchange = (e) => setLcdRotation(e.target.value);
 // ---- camera source (waveshare-cam): send RGBA frames as binary type 3
 const camCanvas = $('#camcanvas'), camCtx = camCanvas.getContext('2d'); let camStream = null, camTimer = null, camGeneration = 0;
