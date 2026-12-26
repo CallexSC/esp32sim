@@ -636,9 +636,11 @@ mod tests {
     fn ledc_rc_fast_calibration_counts_divided_source() {
         let mut p = Peripherals::new([0; 6]);
         // IDF v5.5.5 esp32s3 soc/timer_group_reg.h, soc/rtc.h: RTC_CAL_8MD256 = 1.
-        for (sel, cycles, expected) in [(0, 100, 26_666), (1, 100, 58_514), (1, 7, 4096), (0, 3, 800)] {
-            p.write32(0x6001_f068, cycles << 16 | sel << 13);
-            assert_eq!(p.read32(0x6001_f06c) >> 7, expected, "source {sel}, {cycles} cycles");
+        for base in [0x6001_f000, 0x6002_0000] {
+            for (sel, cycles, expected) in [(0, 100, 26_666), (1, 100, 58_514), (1, 7, 4096), (0, 3, 800)] {
+                p.write32(base + 0x68, cycles << 16 | sel << 13);
+                assert_eq!(p.read32(base + 0x6c) >> 7, expected, "TIMG at {base:#x}, source {sel}, {cycles} cycles");
+            }
         }
     }
 

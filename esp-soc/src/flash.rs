@@ -227,6 +227,10 @@ mod tests {
         // as a run killed mid-write would leave it
         std::fs::write(temporary(&dir, "flash.bin"), [0x44; 4]).unwrap();
         assert_eq!(read(&path, 4).unwrap(), [0x33; 4]);
+        assert!(check_writable(&path).is_err());
+        assert!(write(&path, &[0x55; 4]).is_err());
+        assert_eq!(read(&temporary(&dir, "flash.bin"), 4).unwrap(), [0x44; 4]);
+        assert_eq!(read(&path, 4).unwrap(), [0x33; 4]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
