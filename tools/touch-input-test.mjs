@@ -18,9 +18,9 @@ function panel(options) {
     clearTimeout: id => timers.delete(id),
   };
   vm.runInNewContext(source, context);
-  context.window.installTouchInput(canvas, data => messages.push(JSON.parse(data)), options);
+  const cancel = context.window.installTouchInput(canvas, data => messages.push(JSON.parse(data)), options);
   return {
-    messages,
+    messages, cancel,
     event(type, x, y = 100, pointerId = 1, altKey = false) {
       canvas.dispatchEvent(Object.assign(new Event(type), {clientX: x + 10, clientY: y + 20, pointerId, altKey}));
     },
@@ -156,4 +156,14 @@ test('Alt on the press adds the opposite contact, only when the board reports tw
   one.event('pointerdown', 100, 200, 1, true);
   one.event('pointerup', 100, 200);
   assert.deepEqual(one.messages, [touch(100, 1, 200), touch(100, 0, 200)]);
+});
+
+test('session replacement flushes a held move and releases at the last point exactly once', () => {
+  const p = panel();
+  p.event('pointerdown', 80);
+  p.event('pointermove', 120);
+  p.cancel();
+  p.event('lostpointercapture', 150);
+  p.advance(100);
+  assert.deepEqual(p.messages, [touch(80), touch(120), touch(120, 0)]);
 });

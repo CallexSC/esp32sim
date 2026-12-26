@@ -12,7 +12,7 @@ import { createPacing } from '../web/wasm/pacing.mjs';
 import { startEmulator } from '../web/webble/emulator.mjs';
 import { createBluetooth } from '../web/webble/bluetooth.mjs';
 
-const source = (await readFile(new URL('../web/wasm/worker.js', import.meta.url), 'utf8')).replace(/^import .*;\n/gm, '');
+const source = (await readFile(new URL('../web/wasm/worker.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '');
 
 function fakePeer() {
   const p = { connected: false, advertising: true, pending: null, queue: [], lines: [], received: [], endLink: false, at: 0 };
