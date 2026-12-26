@@ -524,3 +524,37 @@ Windows PowerShell 5.1 launcher command above with -StorageRoot pointing to disp
 Seven passed including simulated disk full at publication, stale lease, duplicate launcher lock, malformed metadata, corruption, hard link and deterministic calendar/clock cases. During development, injected permission failure at RC1 manifest publish preserved the previous tuple and a truncated RTC was rejected. Final launcher HTTP probes returned 403 without credentials and with foreign Origin, 409 for a second writer. No actual disk exhaustion, sudden power loss or junction fault injection.
 
 Firefox headless WebDriver BiDi with fresh profiles, real file selection and pointer actions. Local drivers target/wavy/dev.mjs and fire.mjs and uncommitted PNG evidence only. Reproduce with the pinned 3A assembled image. Create First, Open, replay tools/wavy-set-time.txt coordinates, select Display, advance theme once, enable Snow at five minutes, select Personal then Startup and advance style once. Save and End session. Close browser and launcher. Relaunch with the same root. Open First. Final run showed RTC valid=1 and 03:01, C64-STYLE, Snow ON, PHOSPHOR SYSTEM with animation and greeting ON. Reset and Power cycle each produced another RC1 banner with valid=1 and C64 clock at 03:02. Second from same image showed TIME UNSET and valid=0. Distinct final flash hashes began 4589f141 and c8fccfdc, RTC hashes 22d69132 and 3778d576. Source and shared reference both retained the full 1034d3ef hash recorded above. Volatile Firefox RC1 boot, swipe, end and upstream S3 hello restart countdown rerun. Automated evidence only. No native baseline regeneration.
+
+
+### Round 3B — independent manual acceptance (2026-12-26)
+
+Reviewed checkpoint `00e15e38b0316483e0b674d89add512a7db29269` on `waveshare-349`. Implementation report recorded a clean working tree, 13 commits ahead of origin, before this documentation amendment. Manual testing used Windows and Firefox with the assembled Christmas Magic 2026 RC1 image. The following observations are independent of the automated acceptance results above.
+
+| Check | Manual result | Observation |
+|---|---|---|
+| PowerShell launcher | PASS | Virtual Wavy starts via VirtualWavy.ps1. |
+| Storage initialization | PASS | `%USERPROFILE%/Wavy` created with Firmware, VirtualWavy, Exports and .wavy.lock. Initially no device files existed. |
+| Temporary boot | PASS | Guest boots and accepts settings; no persistent Save control is exposed. |
+| Named device creation | PASS | LABWAVY created using Create from image and opened as a persistent device. |
+| On-disk persistence | PASS | User confirmed stored virtual device files exist. |
+| Save and reopen | PASS | Reopened LABWAVY retained its selected startup presentation, clock and other configured settings. |
+| Browser refresh | FAIL (UX) | Reloading the page removes the persistent-device controls. |
+| Visual consistency and discoverability | NEEDS WORK | Persistent controls are poorly styled and the distinction between Boot and Create/Open is not self-explanatory. |
+
+Initial manual testing used the yellow Boot action rather than a named device. The missing Save control and empty storage subdirectories were consistent with volatile operation, not evidence of failed disk writes. Opening the complete private launcher URL and creating/opening LABWAVY resolved the immediate problem. Reloading the page independently reproduced the loss of persistence controls. The documented removal of the authorization fragment is consistent with this behavior; no additional security or session-lifecycle investigation was performed. Do not treat refresh as a supported way to resume a persistent session at this checkpoint.
+
+Functional manual acceptance passed for the named-device save/reopen workflow. Product-level acceptance remains pending. Exact RTC elapsed-time accuracy, individual retained setting values, autosave timing, interrupted writes, simultaneous writers and recovery were not independently measured in this manual session. The automated results above remain separate evidence. No physical hardware or firmware changes were required for this acceptance.
+
+### Round 3B review backlog — usability and session lifecycle (deferred)
+
+- **R3B-F01 — High, confirmed UX defect:** Preserve or securely re-establish authorized local storage access on browser refresh. Define behavior for active leases, unsaved changes and launcher restart. Do not weaken loopback, Host, Origin or bearer validation, expose credentials in logs, or silently fall back to a volatile session. Add real-browser refresh and reconnect regression coverage.
+- **R3B-F02 — Medium, confirmed usability defect:** Separate temporary firmware boot from persistent-device creation and opening. Provide an obvious device-management entry point, clear instructions, selected device identity and explicit session mode. Avoid requiring users to discover the workflow through trial and error.
+- **R3B-F03 — Medium, confirmed visual defect:** Integrate device controls into the existing visual system. Normalize button, input and dropdown styling, spacing, alignment, hierarchy and responsive layout. Keep the existing emulator controls accessible by keyboard and pointer.
+- **R3B-F04 — Medium, proposed improvement:** Display the active device name and save state (saved, unsaved, saving, failed or disconnected) in the running workbench. Distinguish manual save from autosave and communicate errors without claiming a successful checkpoint before acknowledgment.
+- **R3B-F05 — Medium, proposed improvement:** Make session replacement and termination behavior explicit. Warn before discarding unsaved changes, preserve recoverable state where possible and test cancellation, failed saves and lease release. Do not promise unload saves or crash-proof persistence.
+
+Prioritize these findings in the next authorized round before adding peripherals or expanding firmware functionality. Preserve the existing storage format, transactional guarantees, unchanged RC1 fixture and native screenshot baselines unless a demonstrated correction requires otherwise. Portable import/export, deletion, factory reset and firmware replacement remain deferred; no new implementation is implied by this review.
+
+### Disposition and usage checkpoint
+
+Implementation report: five-hour allowance 30% to 5% remaining (25 percentage points consumed); weekly allowance 89% to 85% remaining. Both mandatory reserves preserved. User confirmed 5% five-hour remaining after manual acceptance. Stop implementation at this checkpoint. Documentation amendment only; commit and remote push remain user-controlled. Keep private launcher URLs, device state, firmware images and raw local evidence out of Git.
